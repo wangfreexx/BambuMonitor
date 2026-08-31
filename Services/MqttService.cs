@@ -1,0 +1,264 @@
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using MQTTnet;
+using MQTTnet.Client;
+using MQTTnet.Extensions.ManagedClient;
+using BambuMonitor.Models;
+
+namespace BambuMonitor.Services;
+
+public class MqttService : IDisposable
+{
+    private IManagedMqttClient? _client;
+    private ManagedMqttClientOptions? _options;
+    private string? _deviceId;
+    private int _pushallSequence;
+    private Timer? _pushallTimer;
+    private readonly SemaphoreSlim _disconnectLock = new SemaphoreSlim(1,1);
+
+    public bool IsConnected => _client?.IsConnected ?? false;
+    public string? DeviceId => _deviceId;
+
+    public event EventHandler<PrinterStatus>? StatusReceived;
+    public event EventHandler<(bool Success, string Message)>? ConnectionStateChanged;
+
+    public async Task ConnectCloudAsync(string uid, string token, string mqttHost, string deviceId)
+    {
+        DebugService.Log("MQTT", $"========== 连接云端 MQTT ==========");
+        DebugService.Log("MQTT", $"MQTT 服务器: {mqttHost}:8883");
+        DebugService.Log("MQTT", $"设备 ID: {deviceId}");
+        DebugService.Log("MQTT", $"UID: {uid}");
+        DebugService.Log("MQTT", $"Token: {token?.Substring(0, Math.Min(20, token?.Length ?? 0))}...");
+
+        await DisconnectAsync();
+        _deviceId = deviceId;
+
+        var tlsOptions = new MqttClientTlsOptions
+        {
+            UseTls = true,
+            SslProtocol = SslProtocols.Tls12,
+            CertificateValidationHandler = _ => true,
+            IgnoreCertificateChainErrors = true,
+            IgnoreCertificateRevocationErrors = true
+        };
+
+        var clientOptions = new MqttClientOptionsBuilder()
+            .WithTcpServer(mqttHost, 8883)
+            .WithCredentials($"u_{uid}", token)
+            .WithTlsOptions(tlsOptions)
+            .Build();
+
+        _options = new ManagedMqttClientOptionsBuilder()
+            .WithAutoReconnectDelay(TimeSpan.FromSeconds(5))
+            .WithClientOptions(clientOptions)
+            .Build();
+
+        _client = new MqttFactory().CreateManagedMqttClient();
+        _client.ConnectedAsync += OnConnectedAsync;
+        _client.DisconnectedAsync += OnDisconnectedAsync;
+        _client.ApplicationMessageReceivedAsync += OnMessageReceivedAsync;
+
+        DebugService.Log("MQTT", "正在启动 MQTT 客户端...");
+        await _client.StartAsync(_options);
+    }
+
+    public async Task ConnectLocalAsync(string ip, string accessCode)
+    {
+        DebugService.Log("MQTT", $"========== 连接局域网 MQTT ==========");
+        DebugService.Log("MQTT", $"IP: {ip}:8883");
+        DebugService.Log("MQTT", $"访问码: {accessCode?.Substring(0, Math.Min(4, accessCode?.Length ?? 0))}****");
+
+        await DisconnectAsync();
+        _deviceId = null;
+
+        var tlsOptions = new MqttClientTlsOptions
+        {
+            UseTls = true,
+            SslProtocol = SslProtocols.Tls12,
+            CertificateValidationHandler = _ => true,
+            IgnoreCertificateChainErrors = true,
+            IgnoreCertificateRevocationErrors = true
+        };
+
+        var clientOptions = new MqttClientOptionsBuilder()
+            .WithTcpServer(ip, 8883)
+            .WithCredentials("bblp", accessCode)
+            .WithTlsOptions(tlsOptions)
+            .Build();
+
+        _options = new ManagedMqttClientOptionsBuilder()
+            .WithAutoReconnectDelay(TimeSpan.FromSeconds(5))
+            .WithClientOptions(clientOptions)
+            .Build();
+
+        _client = new MqttFactory().CreateManagedMqttClient();
+        _client.ConnectedAsync += OnLocalConnectedAsync;
+        _client.DisconnectedAsync += OnDisconnectedAsync;
+        _client.ApplicationMessageReceivedAsync += OnLocalMessageReceivedAsync;
+
+        DebugService.Log("MQTT", "正在启动局域网 MQTT 客户端...");
+        await _client.StartAsync(_options);
+    }
+
+    private async Task OnConnectedAsync(MqttClientConnectedEventArgs arg)
+    {
+        if (_client == null || string.IsNullOrEmpty(_deviceId)) return;
+        DebugService.LogSuccess("MQTT", "云端 MQTT 已连接");
+        DebugService.Log("MQTT", $"订阅主题: device/{_deviceId}/report");
+        await _client.SubscribeAsync($"device/{_deviceId}/report");
+        ConnectionStateChanged?.Invoke(this, (true, "已连接 (云)"));
+        StartPushallLoop();
+    }
+
+    private async Task OnLocalConnectedAsync(MqttClientConnectedEventArgs arg)
+    {
+        if (_client == null) return;
+        DebugService.LogSuccess("MQTT", "局域网 MQTT 已连接");
+        DebugService.Log("MQTT", "订阅主题: device/+/report");
+        await _client.SubscribeAsync("device/+/report");
+        ConnectionStateChanged?.Invoke(this, (true, "已连接 (本地)"));
+        StartPushallLoop();
+    }
+
+    private Task OnDisconnectedAsync(MqttClientDisconnectedEventArgs arg)
+    {
+        DebugService.LogWarning("MQTT", $"MQTT 已断开: {arg.Reason}");
+        ConnectionStateChanged?.Invoke(this, (false, "已断开"));
+        StopPushallLoop();
+        return Task.CompletedTask;
+    }
+
+    private Task OnMessageReceivedAsync(MqttApplicationMessageReceivedEventArgs arg)
+    {
+        ProcessMessage(arg.ApplicationMessage);
+        return Task.CompletedTask;
+    }
+
+    private Task OnLocalMessageReceivedAsync(MqttApplicationMessageReceivedEventArgs arg)
+    {
+        var topic = arg.ApplicationMessage.Topic;
+        var parts = topic.Split('/');
+        if (parts.Length >= 2 && string.IsNullOrEmpty(_deviceId))
+        {
+            _deviceId = parts[1];
+            DebugService.Log("MQTT", $"自动发现设备 ID: {_deviceId}");
+            _ = _client?.SubscribeAsync($"device/{_deviceId}/report");
+        }
+        ProcessMessage(arg.ApplicationMessage);
+        return Task.CompletedTask;
+    }
+
+    private void ProcessMessage(MqttApplicationMessage message)
+    {
+        try
+        {
+            var payload = Encoding.UTF8.GetString(message.PayloadSegment);
+            DebugService.Log("MQTT", $"收到消息 [{message.Topic}]，长度: {payload.Length}");
+            //if (payload.Length >2000) 
+            //{
+            //    DebugService.LogJson("API", payload);
+            //}
+            var status = JsonSerializer.Deserialize<PrinterStatus>(payload);
+            if (status != null)
+            {
+                var state = status.Print?.GcodeState ?? "N/A";
+                DebugService.Log("MQTT", $"解析成功 - 打印状态: {state}");
+                StatusReceived?.Invoke(this, status);
+
+            }
+        }
+        catch (Exception ex)
+        {
+            DebugService.LogError("MQTT", $"消息解析失败: {ex.Message}");
+        }
+    }
+
+    private void StartPushallLoop()
+    {
+        StopPushallLoop();
+        DebugService.Log("MQTT", "启动 pushall 定时器（首次1秒后，之后每5分钟）");
+        _pushallTimer = new Timer(_ => _ = SendPushallAsync(), null, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(5));
+    }
+
+    private void StopPushallLoop()
+    {
+        _pushallTimer?.Dispose();
+        _pushallTimer = null;
+    }
+
+    public async Task<bool> SendPushallAsync()
+    {
+        if (_client == null || string.IsNullOrEmpty(_deviceId))
+        {
+            DebugService.LogWarning("MQTT", "无法发送 pushall：客户端未连接或设备ID为空");
+            return false;
+        }
+
+        _pushallSequence++;
+        var payload = new
+        {
+            pushing = new
+            {
+                sequence_id = _pushallSequence.ToString(),
+                command = "pushall",
+                version = 1,
+                push_target = 1
+            }
+        };
+
+        var json = JsonSerializer.Serialize(payload);
+        var topic = $"device/{_deviceId}/request";
+
+        DebugService.Log("MQTT", $"发送 pushall [#{_pushallSequence}] -> {topic}");
+
+        var message = new MqttApplicationMessageBuilder()
+            .WithTopic(topic)
+            .WithPayload(json)
+            .Build();
+
+        await _client.EnqueueAsync(message);
+        return true;
+    }
+
+    public async Task DisconnectAsync()
+    {
+        await _disconnectLock.WaitAsync();
+        try
+        {
+            DebugService.Log("MQTT", "正在断开 MQTT 连接...");
+            StopPushallLoop();
+
+            var client = _client;
+            if (client != null)
+            {
+                await client.StopAsync();
+                client.Dispose();
+                // 确保只在我们仍持有相同实例时设置为 null
+                if (ReferenceEquals(_client, client))
+                    _client = null;
+            }
+
+            _deviceId = null;
+            DebugService.Log("MQTT", "MQTT 已断开");
+        }
+        finally
+        {
+            _disconnectLock.Release();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await DisconnectAsync();
+        _pushallTimer?.Dispose();
+    }
+
+    // 保留同步 Dispose 供旧代码调用，但内部调用 DisposeAsync 并同步等待
+    public void Dispose()
+    {
+        _ = DisconnectAsync();
+        _pushallTimer?.Dispose();
+    }
+}

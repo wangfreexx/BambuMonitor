@@ -1,0 +1,50 @@
+<Window x:Class="BambuMonitor.Views.VideoPopupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="📹 打印机视频监控" Height="560" Width="720"
+        WindowStartupLocation="CenterOwner" MinHeight="300" MinWidth="400"
+        Background="#1a1a1a"
+        FontFamily="Microsoft YaHei, Segoe UI, Arial">
+    <Window.Resources>
+        <Style x:Key="ToolButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#424242"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- 工具栏 -->
+        <Border Grid.Row="0" Background="#2d2d2d" Padding="5">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="缩放:" Foreground="White" VerticalAlignment="Center" Margin="5,0" FontSize="13"/>
+                <Button x:Name="ZoomInBtn" Content="🔍+" Click="OnZoomIn" Width="36" Margin="2,0"
+                        Style="{StaticResource ToolButton}"/>
+                <Button x:Name="ZoomOutBtn" Content="🔍-" Click="OnZoomOut" Width="36" Margin="2,0"
+                        Style="{StaticResource ToolButton}"/>
+                <Button x:Name="ZoomResetBtn" Content="🔄 原始大小" Click="OnZoomReset" Width="90" Margin="5,0"
+                        Style="{StaticResource ToolButton}"/>
+                <TextBlock x:Name="ZoomLabel" Text="100%" Foreground="White" VerticalAlignment="Center" 
+                           Margin="10,0,0,0" FontSize="13"/>
+            </StackPanel>
+        </Border>
+
+        <!-- 视频显示 -->
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                      Background="#1a1a1a">
+            <Image x:Name="VideoImage" Stretch="None" RenderOptions.BitmapScalingMode="LowQuality"/>
+        </ScrollViewer>
+    </Grid>
+</Window>

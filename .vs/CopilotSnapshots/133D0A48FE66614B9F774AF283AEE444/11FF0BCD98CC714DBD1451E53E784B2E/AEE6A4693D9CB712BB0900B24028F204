@@ -1,0 +1,651 @@
+﻿using System.Collections.ObjectModel;
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using BambuMonitor.Models;
+using BambuMonitor.Services;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace BambuMonitor.ViewModels;
+
+public partial class MainViewModel : ObservableObject, IDisposable
+{
+    private BambuApiService _apiService = new();
+    private readonly MqttService _mqttService = new();
+    private VideoStreamService? _videoService;
+    private DispatcherTimer? _uiUpdateTimer;
+
+    [ObservableProperty]
+    private string _windowTitle = "拓竹打印机状态监控";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCloudMode))]
+    [NotifyPropertyChangedFor(nameof(IsLanMode))]
+    private string _currentMode = "云端";
+
+    [ObservableProperty]
+    private string _cloudUserInfo = "未登录";
+
+    [ObservableProperty]
+    private string _mqttStatus = "● MQTT: 未连接";
+
+    [ObservableProperty]
+    private bool _isLoggedIn;
+
+    [ObservableProperty]
+    private bool _isPrinterOnline;
+
+    [ObservableProperty]
+    private string _lanIp = string.Empty;
+
+    [ObservableProperty]
+    private string _lanAccessCode = string.Empty;
+
+    [ObservableProperty]
+    private string _lanStatus = string.Empty;
+
+    [ObservableProperty]
+    private string _lanDeviceInfo = string.Empty;
+
+    [ObservableProperty]
+    private ObservableCollection<DeviceInfo> _devices = new();
+
+    [ObservableProperty]
+    private DeviceInfo? _selectedDevice;
+
+    [ObservableProperty]
+    private BitmapImage? _videoFrame;
+
+    [ObservableProperty]
+    private BitmapImage? _deviceImage;
+
+    [ObservableProperty]
+    private string _printerModel = string.Empty;
+
+    [ObservableProperty]
+    private bool _showChamber = true;
+
+    [ObservableProperty]
+    private bool _showAuxFans = true;
+
+    [ObservableProperty]
+    private bool _debugMode;
+
+    [ObservableProperty]
+    private string _rawJson = "{}";
+
+    // 状态字段
+    [ObservableProperty] private string _printState = "N/A";
+    [ObservableProperty] private string _taskName = "N/A";
+    [ObservableProperty] private string _progress = "N/A";
+    [ObservableProperty] private int _progressPercent;
+    [ObservableProperty] private string _remainingTime = "N/A";
+    [ObservableProperty] private string _endTime = "N/A";
+    [ObservableProperty] private string _layerInfo = "N/A";
+    [ObservableProperty] private string _nozzleDisplay = "N/A";
+    [ObservableProperty] private string _bedDisplay = "N/A";
+    [ObservableProperty] private string _chamberTemp = "N/A";
+    [ObservableProperty] private string _coolingFan = "N/A";
+    [ObservableProperty] private string _auxFan1 = "N/A";
+    [ObservableProperty] private string _auxFan2 = "N/A";
+    [ObservableProperty] private string _heatbreakFan = "N/A";
+    [ObservableProperty] private string _wifiSignal = "N/A";
+    [ObservableProperty] private string _speedLevel = "N/A";
+    [ObservableProperty] private string _sdCard = "N/A";
+    [ObservableProperty] private string _amsInfo = "无 AMS";
+
+    public bool IsCloudMode => CurrentMode == "云端";
+    public bool IsLanMode => CurrentMode == "局域网";
+
+    public MainViewModel()
+    {
+        DebugService.Log("MAIN", "MainViewModel 初始化");
+        _mqttService.ConnectionStateChanged += OnMqttConnectionStateChanged;
+        _mqttService.StatusReceived += OnMqttStatusReceived;
+
+        _uiUpdateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        _uiUpdateTimer.Tick += (_, _) => { };
+        _uiUpdateTimer.Start();
+        OnCurrentModeChanged(CurrentMode);
+    }
+
+    partial void OnCurrentModeChanged(string value)
+    {
+        DebugService.Log("MAIN", $"模式切换为: {value}");
+        if (value == "局域网")
+        {
+            _ = DisconnectCloudAsync();
+            Devices.Clear();
+            ResetStatus();
+            LoadLanConfig();
+        }
+        else
+        {
+            StopVideo();
+            _ = DisconnectMqttAsync();
+            Devices.Clear();
+            ResetStatus();
+            _ = TryLoadCloudAsync();
+        }
+    }
+
+    partial void OnSelectedDeviceChanged(DeviceInfo? value)
+    {
+        if (value == null) return;
+        DebugService.Log("MAIN", $"选择设备: {value.Name} ({value.DeviceId})");
+        IsPrinterOnline = value.Online;
+        _ = LoadDeviceImageAsync(value.DisplayModel);
+        ResetStatus();
+        _ = DisconnectMqttAsync();
+        if (IsCloudMode && !string.IsNullOrEmpty(_apiService.Uid) && !string.IsNullOrEmpty(_apiService.Token))
+        {
+            DebugService.Log("MAIN", "连接到云端 MQTT...");
+            _ = _mqttService.ConnectCloudAsync(_apiService.Uid, _apiService.Token, _apiService.MqttHost, value.DeviceId);
+        }
+    }
+
+    [RelayCommand]
+    private void SwitchMode(string mode)
+    {
+        DebugService.Log("MAIN", $"用户切换模式: {mode}");
+        CurrentMode = mode;
+    }
+
+    [RelayCommand]
+    private async Task ConnectLanAsync()
+    {
+        DebugService.Log("MAIN", $"========== 局域网连接 ==========");
+        DebugService.Log("MAIN", $"IP: {LanIp}, 访问码长度: {LanAccessCode?.Length ?? 0}");
+
+        if (string.IsNullOrWhiteSpace(LanIp) || string.IsNullOrWhiteSpace(LanAccessCode))
+        {
+            MessageBox.Show("请输入 IP 地址和访问码", "输入不完整", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        ConfigService.SaveLanConfig(new LanConfig { Ip = LanIp, AccessCode = LanAccessCode });
+        LanStatus = "🔄 正在连接...";
+        StopVideo();
+        await DisconnectMqttAsync();
+
+        _mqttService.ConnectionStateChanged += OnLanMqttConnectionStateChanged;
+        await _mqttService.ConnectLocalAsync(LanIp, LanAccessCode);
+    }
+
+    private void OnLanMqttConnectionStateChanged(object? sender, (bool Success, string Message) e)
+    {
+        Application.Current.Dispatcher.Invoke(() =>
+        {
+            DebugService.Log("MAIN", $"局域网 MQTT 状态: {e.Success}, {e.Message}");
+            if (e.Success)
+            {
+                LanStatus = "✅ 已连接";
+                LanDeviceInfo = $"🏠 局域网设备 — {LanIp}\n   🟢 在线";
+                MqttStatus = $"● MQTT: {e.Message}";
+                IsPrinterOnline = true;
+                _ = StartVideoAsync();
+            }
+            else
+            {
+                LanStatus = $"❌ {e.Message}";
+                LanDeviceInfo = "🏠 局域网 — 连接失败";
+                MqttStatus = $"● MQTT: {e.Message}";
+                IsPrinterOnline = false;
+            }
+        });
+    }
+
+    [RelayCommand]
+    private async Task LoginCloudAsync()
+    {
+        DebugService.Log("MAIN", "用户点击登录云端按钮");
+        if (CurrentMode != "云端")
+        {
+            MessageBox.Show("当前为局域网模式，请先切换到云端模式", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var loginWindow = new Views.LoginWindow(_apiService);
+            loginWindow.Owner = System.Windows.Application.Current.MainWindow;
+        DebugService.Log("MAIN", "打开登录窗口...");
+        if (loginWindow.ShowDialog() == true && loginWindow.ApiService != null)
+        {
+            DebugService.LogSuccess("MAIN", "登录窗口返回成功");
+            _apiService.Token = loginWindow.ApiService.Token;
+            _apiService.Uid = loginWindow.ApiService.Uid;
+            IsLoggedIn = true;
+            CloudUserInfo = $"👤 {loginWindow.UserName}  |  {_apiService.Region}";
+            ConfigService.SaveToken(new AppConfig { Region = _apiService.Region, Token = _apiService.Token });
+            await RefreshDevicesAsync();
+        }
+        else
+        {
+            DebugService.LogWarning("MAIN", "登录窗口返回取消或失败");
+        }
+    }
+
+    [RelayCommand]
+    private async Task LogoutAsync()
+    {
+        DebugService.Log("MAIN", "用户退出登录");
+        await DisconnectMqttAsync();
+        _apiService = new BambuApiService();
+        IsLoggedIn = false;
+        CloudUserInfo = "未登录";
+        ConfigService.ClearToken();
+        Devices.Clear();
+        ResetStatus();
+    }
+
+    [RelayCommand]
+    private async Task RefreshDevicesAsync()
+    {
+        DebugService.Log("MAIN", "刷新设备列表...");
+        if (string.IsNullOrEmpty(_apiService.Token))
+        {
+            DebugService.LogWarning("MAIN", "Token 为空，无法刷新设备");
+            return;
+        }
+
+        try
+        {
+            var response = await _apiService.GetDevicesAsync();
+            if (response.Message == "success")
+            {
+                Devices.Clear();
+                foreach (var dev in response.Devices)
+                {
+                    // 解析并绑定本地图片（模糊匹配 图片库 中的文件名）
+                    dev.Image = LoadImageForModel(dev.DisplayModel, 40);
+                    Devices.Add(dev);
+                }
+
+                DebugService.LogSuccess("MAIN", $"设备列表刷新成功，共 {Devices.Count} 台");
+                if (Devices.Count > 0)
+                    SelectedDevice = Devices[0];
+            }
+            else
+            {
+                DebugService.LogWarning("MAIN", $"设备列表返回: {response.Message}");
+            }
+
+    private BitmapImage? LoadImageForModel(string? modelName, int decodeWidth = 40)
+    {
+        if (string.IsNullOrEmpty(modelName))
+            return null;
+
+        var imgDir = Path.Combine(AppContext.BaseDirectory, "图片库");
+        if (!Directory.Exists(imgDir))
+            return null;
+
+        var key = modelName.ToLower().Replace(" ", "").Replace("-", "");
+        var files = Directory.GetFiles(imgDir, "*.png");
+        string? matchedPath = null;
+
+        for (int i = key.Length; i > 0; i--)
+        {
+            var prefix = key[..i];
+            matchedPath = files.FirstOrDefault(f =>
+                Path.GetFileNameWithoutExtension(f).ToLower() == prefix);
+            if (matchedPath != null) break;
+        }
+
+        if (matchedPath == null) return null;
+
+        try
+        {
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.UriSource = new Uri(matchedPath);
+            bitmap.DecodePixelWidth = decodeWidth;
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.EndInit();
+            bitmap.Freeze();
+            return bitmap;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+        }
+        catch (Exception ex)
+        {
+            DebugService.LogError("MAIN", $"刷新设备列表失败: {ex.Message}");
+            MessageBox.Show($"刷新设备列表失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    [RelayCommand]
+    private async Task SendPushallAsync()
+    {
+        DebugService.Log("MAIN", "用户请求 pushall");
+        if (!_mqttService.IsConnected)
+        {
+            MessageBox.Show("MQTT 未连接，无法发送请求", "未连接", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        await _mqttService.SendPushallAsync();
+        MqttStatus = "● 已发送 pushall";
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(2000);
+            Application.Current.Dispatcher.Invoke(() =>
+                MqttStatus = _mqttService.IsConnected ? "● MQTT: 已连接" : "● MQTT: 已断开");
+        });
+    }
+
+    [RelayCommand]
+    private void ToggleDebug()
+    {
+        DebugMode = !DebugMode;
+        DebugService.Log("MAIN", $"调试模式: {(DebugMode ? "开启" : "关闭")}");
+    }
+
+    [RelayCommand]
+    private void ShowVideoPopup()
+    {
+        DebugService.Log("MAIN", "弹出视频窗口");
+        if (VideoFrame == null) return;
+        var popup = new Views.VideoPopupWindow(VideoFrame);
+        popup.Show();
+    }
+
+    private void OnMqttConnectionStateChanged(object? sender, (bool Success, string Message) e)
+    {
+        Application.Current.Dispatcher.Invoke(() =>
+        {
+            DebugService.Log("MAIN", $"MQTT 状态变更: {e.Success}, {e.Message}");
+            MqttStatus = $"● MQTT: {e.Message}";
+            if (!IsLanMode)
+                IsPrinterOnline = e.Success;
+        });
+    }
+
+    private void OnMqttStatusReceived(object? sender, PrinterStatus status)
+    {
+        Application.Current.Dispatcher.Invoke(() => UpdateStatus(status));
+    }
+
+    private void UpdateStatus(PrinterStatus status)
+    {
+        var model = status.DeviceModelName ?? status.DeviceProductName ?? "";
+        if (!string.IsNullOrEmpty(model) && PrinterModel != model)
+        {
+            PrinterModel = model;
+            var noChamberAux = model.Contains("A1") && !model.Contains("X1") && !model.Contains("P1");
+            ShowChamber = !noChamberAux;
+            ShowAuxFans = !noChamberAux;
+            DebugService.Log("MAIN", $"检测到打印机型号: {model}，腔体/辅扇显示: {ShowChamber}");
+        }
+
+        var print = status.Print;
+        if (print == null) return;
+
+        PrintState = print.GcodeState switch
+        {
+            "IDLE" => "待机",
+            "RUNNING" => "打印中",
+            "PAUSE" => "暂停",
+            "FINISH" => "完成",
+            "FAILED" => "失败",
+            "PREPARE" => "准备中",
+            "SLICING" => "切片中",
+            "INIT" => "初始化中",
+            _ => print.GcodeState ?? "N/A"
+        };
+
+        TaskName = print.SubtaskName ?? "N/A";
+
+        if (print.McPercent.HasValue)
+        {
+            Progress = $"{print.McPercent.Value}%";
+            ProgressPercent = print.McPercent.Value;
+        }
+
+        if (print.McRemainingTime.HasValue)
+        {
+            var rem = print.McRemainingTime.Value;
+            RemainingTime = rem > 0 ? $"{rem / 60}h {rem % 60}m" : "0m";
+            if (rem > 0)
+            {
+                var now = DateTime.Now;
+                var end = now.AddMinutes(rem);
+                EndTime = $"{end:HH:mm}";
+            }
+            else EndTime = "-";
+        }
+
+        if (print.LayerNum.HasValue && print.TotalLayerNum.HasValue)
+            LayerInfo = $"{print.LayerNum.Value} / {print.TotalLayerNum.Value}";
+        else if (print.LayerNum.HasValue)
+            LayerInfo = print.LayerNum.Value.ToString();
+
+        if (print.NozzleTemper.HasValue)
+        {
+            NozzleDisplay = print.NozzleTargetTemper.HasValue && print.NozzleTargetTemper.Value > 0
+                ? $"{print.NozzleTemper.Value:F1} / {print.NozzleTargetTemper.Value:F1} °C"
+                : $"{print.NozzleTemper.Value:F1} °C";
+        }
+
+        if (print.BedTemper.HasValue)
+        {
+            BedDisplay = print.BedTargetTemper.HasValue && print.BedTargetTemper.Value > 0
+                ? $"{print.BedTemper.Value:F1} / {print.BedTargetTemper.Value:F1} °C"
+                : $"{print.BedTemper.Value:F1} °C";
+        }
+
+        if (print.ChamberTemper.HasValue)
+            ChamberTemp = $"{print.ChamberTemper.Value:F1}°C";
+
+        CoolingFan = print.CoolingFanSpeed ?? "N/A";
+        AuxFan1 = print.BigFan1Speed ?? "N/A";
+        AuxFan2 = print.BigFan2Speed ?? "N/A";
+        HeatbreakFan = print.HeatbreakFanSpeed ?? "N/A";
+        WifiSignal = print.WifiSignal != null ? $"{print.WifiSignal} dBm" : "N/A";
+
+        var speedRaw = print.SpeedLvl ?? print.SpdLvl;
+        if (speedRaw.HasValue)
+        {
+            SpeedLevel = speedRaw.Value switch
+            {
+                1 => "静音",
+                2 => "正常",
+                3 => "运动",
+                4 => "狂暴",
+                _ => speedRaw.Value.ToString()
+            };
+        }
+
+        SdCard = print.SdCard.HasValue ? (print.SdCard.Value ? "已插入" : "未插入") : "N/A";
+
+        if (print.Ams?.AmsUnits != null && print.Ams.AmsUnits.Count > 0)
+        {
+            var lines = new System.Text.StringBuilder();
+            foreach (var ams in print.Ams.AmsUnits)
+            {
+                lines.AppendLine($"AMS {ams.Id}: 湿度 {ams.Humidity ?? "-"} | 温度 {ams.Temp ?? "-"}°C");
+                if (ams.Trays != null)
+                    foreach (var tray in ams.Trays)
+                        lines.AppendLine($"  料盘 {tray.Id}: {tray.TrayType ?? "空"} ({tray.TrayColor ?? "-"})");
+            }
+            AmsInfo = lines.ToString().TrimEnd();
+        }
+        else
+        {
+            AmsInfo = "无 AMS";
+        }
+
+        RawJson = JsonSerializer.Serialize(status, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private async Task StartVideoAsync()
+    {
+        DebugService.Log("VIDEO", "启动视频流...");
+        if (string.IsNullOrEmpty(LanIp) || string.IsNullOrEmpty(LanAccessCode))
+        {
+            DebugService.LogWarning("VIDEO", "IP 或访问码为空，无法启动视频");
+            return;
+        }
+        StopVideo();
+
+        _videoService = new VideoStreamService(LanIp, LanAccessCode);
+        _videoService.FrameReceived += OnVideoFrameReceived;
+
+        if (await _videoService.ConnectAsync())
+        {
+            DebugService.LogSuccess("VIDEO", "视频流连接成功");
+            _videoService.Start();
+        }
+        else
+        {
+            DebugService.LogError("VIDEO", "视频流连接失败");
+        }
+    }
+
+    private void OnVideoFrameReceived(object? sender, BitmapImage frame)
+    {
+        Application.Current.Dispatcher.Invoke(() => VideoFrame = frame);
+    }
+
+    private void StopVideo()
+    {
+        DebugService.Log("VIDEO", "停止视频流");
+        _videoService?.Dispose();
+        _videoService = null;
+        VideoFrame = null;
+    }
+
+    private async Task LoadDeviceImageAsync(string modelName)
+    {
+        if (string.IsNullOrEmpty(modelName))
+        {
+            DeviceImage = null;
+            return;
+        }
+
+        var imgDir = Path.Combine(AppContext.BaseDirectory, "图片库");
+        if (!Directory.Exists(imgDir))
+        {
+            DeviceImage = null;
+            return;
+        }
+
+        var key = modelName.ToLower().Replace(" ", "").Replace("-", "");
+        var files = Directory.GetFiles(imgDir, "*.png");
+        string? matchedPath = null;
+
+        for (int i = key.Length; i > 0; i--)
+        {
+            var prefix = key[..i];
+            matchedPath = files.FirstOrDefault(f =>
+                Path.GetFileNameWithoutExtension(f).ToLower() == prefix);
+            if (matchedPath != null) break;
+        }
+
+        if (matchedPath != null)
+        {
+            try
+            {
+                await Task.Run(() =>
+                {
+                    var bitmap = new BitmapImage();
+                    bitmap.BeginInit();
+                    bitmap.UriSource = new Uri(matchedPath);
+                    bitmap.DecodePixelWidth = 180;
+                    bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                    bitmap.EndInit();
+                    bitmap.Freeze();
+                    Application.Current.Dispatcher.Invoke(() => DeviceImage = bitmap);
+                });
+            }
+            catch { DeviceImage = null; }
+        }
+        else
+        {
+            DeviceImage = null;
+        }
+    }
+
+    private async Task DisconnectCloudAsync()
+    {
+        await _mqttService.DisconnectAsync();
+    }
+
+    private async Task DisconnectMqttAsync()
+    {
+        DebugService.Log("MAIN", "断开 MQTT 连接");
+        await _mqttService.DisconnectAsync();
+        MqttStatus = "● MQTT: 未连接";
+        IsPrinterOnline = false;
+    }
+
+    private async Task TryLoadCloudAsync()
+    {
+        DebugService.Log("MAIN", "尝试自动加载云端配置...");
+        var saved = ConfigService.LoadToken();
+        if (saved == null)
+        {
+            DebugService.Log("MAIN", "没有保存的云端配置");
+            return;
+        }
+
+        DebugService.Log("MAIN", $"找到保存的配置，区域: {saved.Region}");
+        _apiService = new BambuApiService(saved.Region);
+        _apiService.Token = saved.Token;
+        try
+        {
+            var profile = await _apiService.GetProfileAsync();
+            _apiService.Uid = profile.Uid;
+            IsLoggedIn = true;
+            CloudUserInfo = $"👤 {profile.Name}  |  {saved.Region}";
+            DebugService.LogSuccess("MAIN", $"自动登录成功: {profile.Name}");
+            await RefreshDevicesAsync();
+        }
+        catch (Exception ex)
+        {
+            DebugService.LogError("MAIN", $"自动登录失败: {ex.Message}");
+            CloudUserInfo = "未登录";
+            IsLoggedIn = false;
+        }
+    }
+
+    private void LoadLanConfig()
+    {
+        DebugService.Log("MAIN", "加载局域网配置...");
+        var saved = ConfigService.LoadLanConfig();
+        if (saved != null)
+        {
+            LanIp = saved.Ip;
+            LanAccessCode = saved.AccessCode;
+            LanStatus = "已加载保存的配置";
+            DebugService.Log("MAIN", $"已加载配置: {saved.Ip}");
+        }
+        else
+        {
+            DebugService.Log("MAIN", "没有保存的局域网配置");
+        }
+    }
+
+    private void ResetStatus()
+    {
+        PrintState = TaskName = Progress = RemainingTime = EndTime = LayerInfo =
+        NozzleDisplay = BedDisplay = ChamberTemp = CoolingFan = AuxFan1 = AuxFan2 =
+        HeatbreakFan = WifiSignal = SpeedLevel = SdCard = "N/A";
+        ProgressPercent = 0;
+        AmsInfo = "无 AMS";
+        RawJson = "{}";
+    }
+
+    public void Dispose()
+    {
+        DebugService.Log("MAIN", "应用程序关闭，清理资源");
+        StopVideo();
+        _ = DisconnectMqttAsync();
+        _mqttService.Dispose();
+        _uiUpdateTimer?.Stop();
+    }
+}

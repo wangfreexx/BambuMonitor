@@ -1,0 +1,454 @@
+﻿<Window x:Class="BambuMonitor.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:BambuMonitor.ViewModels"
+        xmlns:conv="clr-namespace:BambuMonitor.Converters"
+        mc:Ignorable="d"
+        Title="{Binding WindowTitle}" 
+        Height="900" Width="1200"
+        MinHeight="700" MinWidth="900"
+        WindowStartupLocation="CenterScreen"
+        Background="#f5f5f5"
+        FontFamily="Microsoft YaHei, Segoe UI, Arial">
+
+    <Window.DataContext>
+        <vm:MainViewModel />
+    </Window.DataContext>
+
+    <Window.Resources>
+        <conv:BoolToVisibilityConverter x:Key="BoolToVis" />
+        <conv:InverseBoolConverter x:Key="InverseBool" />
+        <conv:OnlineStatusConverter x:Key="OnlineStatus" />
+        <conv:StateMapConverter x:Key="StateMap" />
+        <conv:NullToBoolConverter x:Key="NullToBool" />
+
+        <Style x:Key="NavButton" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="Margin" Value="2,0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border Background="{TemplateBinding Background}" 
+                                CornerRadius="4" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter Property="Background" Value="#5c6bc0"/>
+                    <Setter Property="FontWeight" Value="Bold"/>
+                </Trigger>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#7986cb"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ActionButton" TargetType="Button">
+            <Setter Property="Background" Value="#3f51b5"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Padding" Value="16,6"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" 
+                                CornerRadius="4" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#303f9f"/>
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Background" Value="#c5cae9"/>
+                    <Setter Property="Foreground" Value="#9e9e9e"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource ActionButton}">
+            <Setter Property="Background" Value="#757575"/>
+        </Style>
+
+        <Style x:Key="CardBorder" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="BorderBrush" Value="#e0e0e0"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Effect">
+                <Setter.Value>
+                    <DropShadowEffect ShadowDepth="1" BlurRadius="6" Opacity="0.15" Color="#000000"/>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SectionHeader" TargetType="Border">
+            <Setter Property="Background" Value="#e8eaf6"/>
+            <Setter Property="CornerRadius" Value="8,8,0,0"/>
+            <Setter Property="Padding" Value="12,8"/>
+        </Style>
+
+        <Style x:Key="StatusLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="#666"/>
+        </Style>
+
+        <Style x:Key="StatusValue" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#3f51b5"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- 顶部导航栏 -->
+        <Border Grid.Row="0" Background="#3f51b5" Padding="16,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Column="0" Text="🖨️ 拓竹打印机监控" FontSize="18" FontWeight="Bold" 
+                           Foreground="White" VerticalAlignment="Center"/>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="30,0,0,0" VerticalAlignment="Center">
+                    <RadioButton Content="☁️ 云端" IsChecked="{Binding IsCloudMode, Mode=OneWay}" 
+                                 Command="{Binding SwitchModeCommand}" CommandParameter="云端"
+                                 Style="{StaticResource NavButton}"/>
+                    <RadioButton Content="🏠 局域网" IsChecked="{Binding IsLanMode, Mode=OneWay}" 
+                                 Command="{Binding SwitchModeCommand}" CommandParameter="局域网"
+                                 Style="{StaticResource NavButton}"/>
+                </StackPanel>
+
+                <TextBlock Grid.Column="2" Text="{Binding CloudUserInfo}" FontSize="13" 
+                           Foreground="White" Opacity="0.9" VerticalAlignment="Center" Margin="20,0"/>
+
+                <TextBlock Grid.Column="3" Text="{Binding MqttStatus}" FontSize="12" 
+                           Foreground="White" VerticalAlignment="Center"/>
+            </Grid>
+        </Border>
+
+        <!-- 局域网输入栏 -->
+        <Border Grid.Row="1" Background="#fafafa" BorderBrush="#e0e0e0" BorderThickness="0,0,0,1"
+                Padding="15,8" Visibility="{Binding IsLanMode, Converter={StaticResource BoolToVis}}">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="IP 地址:" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="13"/>
+                <TextBox Text="{Binding LanIp}" Width="140" VerticalAlignment="Center" 
+                         FontSize="13" Padding="4,2"/>
+                <TextBlock Text="访问码:" VerticalAlignment="Center" Margin="15,0,8,0" FontSize="13"/>
+                <PasswordBox x:Name="LanPasswordBox" Width="140" VerticalAlignment="Center" 
+                             FontSize="13" Padding="4,2"/>
+                <Button Content="🔗 连接" Command="{Binding ConnectLanCommand}" 
+                        Style="{StaticResource ActionButton}" Margin="10,0,0,0"/>
+                <TextBlock Text="{Binding LanStatus}" VerticalAlignment="Center" Margin="10,0,0,0"
+                           Foreground="#4caf50" FontSize="12"/>
+            </StackPanel>
+        </Border>
+
+        <!-- 设备信息栏（局域网） -->
+        <Border Grid.Row="2" Background="#fafafa" Padding="15,6"
+                Visibility="{Binding IsLanMode, Converter={StaticResource BoolToVis}}">
+            <TextBlock Text="{Binding LanDeviceInfo}" FontSize="13" TextWrapping="Wrap"/>
+        </Border>
+
+        <!-- 主内容区 -->
+        <Grid Grid.Row="3" Margin="15">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 左侧：设备列表 + 状态 -->
+            <Grid Grid.Column="0" x:Name="LeftMainGrid">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" MinHeight="200"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- 设备卡片 -->
+                <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,10">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Border Style="{StaticResource SectionHeader}">
+                            <Grid>
+                                <TextBlock Text="📋 设备列表" FontWeight="Bold" FontSize="14" 
+                                           Foreground="#283593"/>
+                                <Button Content="🔄 刷新" Command="{Binding RefreshDevicesCommand}" 
+                                        HorizontalAlignment="Right" Padding="8,2"
+                                        Visibility="{Binding IsCloudMode, Converter={StaticResource BoolToVis}}"
+                                        Style="{StaticResource ActionButton}" FontSize="12"/>
+                            </Grid>
+                        </Border>
+                        <Grid Grid.Row="1" Margin="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <DataGrid Grid.Column="0" ItemsSource="{Binding Devices}" 
+                                      SelectedItem="{Binding SelectedDevice}"
+                                      AutoGenerateColumns="False" IsReadOnly="True" 
+                                      HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                                      SelectionMode="Single" SelectionUnit="FullRow"
+                                      Visibility="{Binding IsCloudMode, Converter={StaticResource BoolToVis}}"
+                                      MinHeight="120" BorderThickness="0">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="*"/>
+                                    <DataGridTextColumn Header="型号" Binding="{Binding DisplayModel}" Width="*"/>
+                                    <DataGridTextColumn Header="在线状态" Binding="{Binding Online, Converter={StaticResource OnlineStatus}}" Width="*"/>
+                                    <DataGridTextColumn Header="打印状态" Binding="{Binding PrintStatus}" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <!-- 小图移至右侧单独显示 -->
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <!-- 状态卡片 -->
+                <Border Grid.Row="1" Style="{StaticResource CardBorder}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="12">
+                            <Border Background="#e8eaf6" CornerRadius="8,8,0,0" Padding="10,6" Margin="-12,-12,-12,10">
+                                <TextBlock Text="📊 实时状态" FontWeight="Bold" FontSize="14" 
+                                           Foreground="#283593"/>
+                            </Border>
+
+                            <!-- 打印进度 -->
+                            <Border Margin="0,0,0,10" Padding="12" Background="#e3f2fd" CornerRadius="6">
+                                <StackPanel>
+                                    <TextBlock Text="打印进度" FontWeight="Bold" Margin="0,0,0,8" 
+                                               Foreground="#1565c0" FontSize="13"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal">
+                                            <TextBlock Text="状态:" Style="{StaticResource StatusLabel}" Width="40"/>
+                                            <TextBlock Text="{Binding PrintState, Converter={StaticResource StateMap}}" Style="{StaticResource StatusValue}" Width="80"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="20,0,0,0">
+                                            <TextBlock Text="任务:" Style="{StaticResource StatusLabel}" Width="40"/>
+                                            <TextBlock Text="{Binding TaskName}" Style="{StaticResource StatusValue}" Width="200" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="20,0,0,0">
+                                            <TextBlock Text="进度:" Style="{StaticResource StatusLabel}" Width="40"/>
+                                            <TextBlock Text="{Binding Progress}" Style="{StaticResource StatusValue}" Width="60"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <ProgressBar Value="{Binding ProgressPercent}" Maximum="100" 
+                                                 Margin="0,8,0,0" Height="8" Background="#bbdefb" Foreground="#3f51b5"/>
+                                    <Grid Margin="0,8,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal">
+                                            <TextBlock Text="剩余:" Style="{StaticResource StatusLabel}" Width="40"/>
+                                            <TextBlock Text="{Binding RemainingTime}" Style="{StaticResource StatusValue}" Width="80"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="20,0,0,0">
+                                            <TextBlock Text="预计结束:" Style="{StaticResource StatusLabel}" Width="60"/>
+                                            <TextBlock Text="{Binding EndTime}" Style="{StaticResource StatusValue}" Width="60"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="20,0,0,0">
+                                            <TextBlock Text="层数:" Style="{StaticResource StatusLabel}" Width="40"/>
+                                            <TextBlock Text="{Binding LayerInfo}" Style="{StaticResource StatusValue}" Width="80"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 温度 -->
+                            <Border Margin="0,0,0,10" Padding="12" Background="#fff3e0" CornerRadius="6">
+                                <StackPanel>
+                                    <TextBlock Text="🌡️ 温度" FontWeight="Bold" Margin="0,0,0,8" 
+                                               Foreground="#e65100" FontSize="13"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="喷嘴:" Style="{StaticResource StatusLabel}" Width="40"/>
+                                            <TextBlock Text="{Binding NozzleDisplay}" Style="{StaticResource StatusValue}" Width="140"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="20,0,0,0">
+                                            <TextBlock Text="热床:" Style="{StaticResource StatusLabel}" Width="40"/>
+                                            <TextBlock Text="{Binding BedDisplay}" Style="{StaticResource StatusValue}" Width="140"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="20,0,0,0"
+                                                    Visibility="{Binding ShowChamber, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="腔体:" Style="{StaticResource StatusLabel}" Width="40"/>
+                                            <TextBlock Text="{Binding ChamberTemp}" Style="{StaticResource StatusValue}" Width="100"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 风扇 -->
+                            <Border Margin="0,0,0,10" Padding="12" Background="#e8f5e9" CornerRadius="6">
+                                <StackPanel>
+                                    <TextBlock Text="🌀 风扇速度" FontWeight="Bold" Margin="0,0,0,8" 
+                                               Foreground="#2e7d32" FontSize="13"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="冷却:" Style="{StaticResource StatusLabel}" Width="40"/>
+                                            <TextBlock Text="{Binding CoolingFan}" Style="{StaticResource StatusValue}" Width="80"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="15,0,0,0"
+                                                    Visibility="{Binding ShowAuxFans, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="辅扇1:" Style="{StaticResource StatusLabel}" Width="45"/>
+                                            <TextBlock Text="{Binding AuxFan1}" Style="{StaticResource StatusValue}" Width="80"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="15,0,0,0"
+                                                    Visibility="{Binding ShowAuxFans, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="辅扇2:" Style="{StaticResource StatusLabel}" Width="45"/>
+                                            <TextBlock Text="{Binding AuxFan2}" Style="{StaticResource StatusValue}" Width="80"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="15,0,0,0">
+                                            <TextBlock Text="喉管:" Style="{StaticResource StatusLabel}" Width="40"/>
+                                            <TextBlock Text="{Binding HeatbreakFan}" Style="{StaticResource StatusValue}" Width="80"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- AMS -->
+                            <Border Margin="0,0,0,10" Padding="12" Background="#e8eaf6" CornerRadius="6">
+                                <StackPanel>
+                                    <TextBlock Text="🎨 AMS 信息" FontWeight="Bold" Margin="0,0,0,8" 
+                                               Foreground="#283593" FontSize="13"/>
+                                    <TextBlock Text="{Binding AmsInfo}" FontFamily="Consolas" FontSize="12" 
+                                               TextWrapping="Wrap" LineHeight="20"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 其他信息 -->
+                            <Border Padding="12" Background="#f3e5f5" CornerRadius="6">
+                                <StackPanel>
+                                    <TextBlock Text="⚙️ 其他信息" FontWeight="Bold" Margin="0,0,0,8" 
+                                               Foreground="#6a1b9a" FontSize="13"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="WiFi:" Style="{StaticResource StatusLabel}" Width="40"/>
+                                            <TextBlock Text="{Binding WifiSignal}" Style="{StaticResource StatusValue}" Width="100"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="20,0,0,0">
+                                            <TextBlock Text="速度:" Style="{StaticResource StatusLabel}" Width="40"/>
+                                            <TextBlock Text="{Binding SpeedLevel}" Style="{StaticResource StatusValue}" Width="80"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="20,0,0,0">
+                                            <TextBlock Text="SD卡:" Style="{StaticResource StatusLabel}" Width="40"/>
+                                            <TextBlock Text="{Binding SdCard}" Style="{StaticResource StatusValue}" Width="80"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+
+            <!-- 右侧：设备图片 + 视频监控（图片高度与左侧设备区域一致） -->
+            <StackPanel Grid.Column="1" Width="Auto" Margin="10,0,0,0"
+                        Visibility="{Binding IsLanMode, Converter={StaticResource BoolToVis}}">
+                <Border Background="#f5f5f5" CornerRadius="8" Padding="8" Margin="0,0,0,10"
+                        Height="{Binding ActualHeight, ElementName=LeftMainGrid}" HorizontalAlignment="Stretch">
+                    <Grid>
+                        <Image Source="{Binding DeviceImage}" Stretch="Uniform"/>
+                    </Grid>
+                </Border>
+
+                <Border Width="360" Style="{StaticResource CardBorder}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Border Background="#e8eaf6" CornerRadius="8,8,0,0" Padding="10,8">
+                            <TextBlock Text="📹 视频监控" FontWeight="Bold" FontSize="14" 
+                                       Foreground="#283593"/>
+                        </Border>
+                        <Border Grid.Row="1" Background="#1a1a1a" Margin="8">
+                            <Grid>
+                                <Image Source="{Binding VideoFrame}" Stretch="Uniform" 
+                                       RenderOptions.BitmapScalingMode="LowQuality"/>
+                                <TextBlock Text="等待连接..." HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="Gray" FontSize="14"
+                                           Visibility="{Binding VideoFrame, Converter={StaticResource BoolToVis}, ConverterParameter=invert}"/>
+                            </Grid>
+                        </Border>
+                        <Button Grid.Row="2" Content="🪟 弹出画面" Command="{Binding ShowVideoPopupCommand}" 
+                                Margin="8,0,8,8" Padding="10,6" Style="{StaticResource ActionButton}"
+                                IsEnabled="{Binding VideoFrame, Converter={StaticResource NullToBool}}"/>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </Grid>
+
+        <!-- 底部控制栏 -->
+        <Border Grid.Row="4" Background="#fafafa" BorderBrush="#e0e0e0" BorderThickness="0,1,0,0" Padding="15,8">
+            <StackPanel Orientation="Horizontal">
+                <ToggleButton Content="🐛 调试模式 (JSON)" IsChecked="{Binding DebugMode}"
+                              Margin="0,0,15,0" Padding="8,4" FontSize="13"
+                              Background="Transparent" BorderBrush="#bdbdbd" BorderThickness="1"/>
+                <Button Content="🔄 请求全量状态" Command="{Binding SendPushallCommand}" 
+                        Style="{StaticResource ActionButton}" IsEnabled="{Binding IsPrinterOnline}"
+                        Margin="0,0,10,0"/>
+                <Button Content="☁️ 登录云端" Command="{Binding LoginCloudCommand}" 
+                        Style="{StaticResource ActionButton}"
+                        Visibility="{Binding IsCloudMode, Converter={StaticResource BoolToVis}}"
+                        IsEnabled="{Binding IsLoggedIn, Converter={StaticResource InverseBool}}"
+                        Margin="0,0,10,0"/>
+                <Button Content="🚪 退出登录" Command="{Binding LogoutCommand}" 
+                        Style="{StaticResource SecondaryButton}"
+                        Visibility="{Binding IsCloudMode, Converter={StaticResource BoolToVis}}"
+                        IsEnabled="{Binding IsLoggedIn}"/>
+            </StackPanel>
+        </Border>
+
+        <!-- 调试 JSON -->
+        <Border Grid.Row="5" Background="#f5f5f5" BorderBrush="#e0e0e0" BorderThickness="0,1,0,0"
+                Visibility="{Binding DebugMode, Converter={StaticResource BoolToVis}}">
+            <Grid Height="200">
+                <TextBox Text="{Binding RawJson, Mode=OneWay}" IsReadOnly="True"
+                         FontFamily="Consolas" FontSize="11" TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                         Background="Transparent" BorderThickness="0" Padding="10"
+                         AcceptsReturn="True"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
