@@ -278,19 +278,19 @@
   },
   "packageFolders": {
     "C:\\Users\\aikebei\\.nuget\\packages\\": {},
-    "D:\\Program Files\\Microsoft Visual Studio\\share\\NuGetPackages": {}
+    "D:\\Program Files\\Microsoft Visual Studio\\Shared\\NuGetPackages": {}
   },
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "F:\\learn\\C#\\BambuMonitor\\BambuMonitor.csproj",
+      "projectUniqueName": "E:\\learn\\C#\\BambuMonitor\\BambuMonitor.csproj",
       "projectName": "BambuMonitor",
-      "projectPath": "F:\\learn\\C#\\BambuMonitor\\BambuMonitor.csproj",
+      "projectPath": "E:\\learn\\C#\\BambuMonitor\\BambuMonitor.csproj",
       "packagesPath": "C:\\Users\\aikebei\\.nuget\\packages\\",
-      "outputPath": "F:\\learn\\C#\\BambuMonitor\\obj\\",
+      "outputPath": "E:\\learn\\C#\\BambuMonitor\\obj\\",
       "projectStyle": "PackageReference",
       "fallbackFolders": [
-        "D:\\Program Files\\Microsoft Visual Studio\\share\\NuGetPackages"
+        "D:\\Program Files\\Microsoft Visual Studio\\Shared\\NuGetPackages"
       ],
       "configFilePaths": [
         "C:\\Users\\aikebei\\AppData\\Roaming\\NuGet\\NuGet.Config",
@@ -314,13 +314,7 @@
         "warnAsError": [
           "NU1605"
         ]
-      },
-      "restoreAuditProperties": {
-        "enableAudit": "true",
-        "auditLevel": "low",
-        "auditMode": "direct"
-      },
-      "SdkAnalysisLevel": "9.0.300"
+      }
     },
     "frameworks": {
       "net7.0-windows7.0": {
@@ -362,7 +356,7 @@
             "privateAssets": "none"
           }
         },
-        "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\9.0.316\\RuntimeIdentifierGraph.json"
+        "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\7.0.403\\RuntimeIdentifierGraph.json"
       }
     }
   }

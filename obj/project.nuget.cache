@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "dgSpecHash": "VoT/EHAE6IM=",
+  "dgSpecHash": "T/xJb3fPp6OnWZQYrd9ImT6fSZQaoe+LTrR0WPYZd/AENceNtw64/9PH152uGYDHpmhIHt6mJmlYb8h2jUMeNA==",
   "success": true,
-  "projectFilePath": "F:\\learn\\C#\\BambuMonitor\\BambuMonitor.csproj",
+  "projectFilePath": "E:\\learn\\C#\\BambuMonitor\\BambuMonitor.csproj",
   "expectedPackageFiles": [
     "C:\\Users\\aikebei\\.nuget\\packages\\communitytoolkit.mvvm\\8.2.2\\communitytoolkit.mvvm.8.2.2.nupkg.sha512",
     "C:\\Users\\aikebei\\.nuget\\packages\\microsoft.win32.systemevents\\8.0.0\\microsoft.win32.systemevents.8.0.0.nupkg.sha512",

@@ -14,6 +14,26 @@ public partial class VideoPopupWindow : Window
     {
         InitializeComponent();
         UpdateFrame(frame);
+        // 窗口加载并完成布局后再按窗口大小计算初始缩放
+        Loaded += (_, _) => FitToWindow();
+    }
+
+    /// <summary>
+    /// 打开时自动将画面缩放到刚好适配窗口大小（等比缩放，保持纵横比）
+    /// </summary>
+    private void FitToWindow()
+    {
+        if (_originalImage == null) return;
+        var availW = VideoScroll.ActualWidth;
+        var availH = VideoScroll.ActualHeight;
+        if (availW <= 0 || availH <= 0) return;
+
+        var scaleX = availW / _originalImage.PixelWidth;
+        var scaleY = availH / _originalImage.PixelHeight;
+        var fit = Math.Clamp(Math.Min(scaleX, scaleY), 0.25, 4.0);
+
+        _scaleFactor = fit;
+        ApplyZoom();
     }
 
     public void UpdateFrame(BitmapImage frame)

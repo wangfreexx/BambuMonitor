@@ -5,6 +5,7 @@ using System.Text.Json;
 using MQTTnet;
 using MQTTnet.Client;
 using MQTTnet.Extensions.ManagedClient;
+using MQTTnet.Formatter;
 using BambuMonitor.Models;
 
 namespace BambuMonitor.Services;
@@ -17,6 +18,13 @@ public class MqttService : IDisposable
     private int _pushallSequence;
     private Timer? _pushallTimer;
     private readonly SemaphoreSlim _disconnectLock = new SemaphoreSlim(1,1);
+
+    // 局域网模式下限制自动重连次数，防止连接失败时无限循环重试导致资源占用
+    private int _consecutiveFailures;
+    private bool _everConnected;
+    private bool _disconnecting;
+    private int _maxReconnectFailures; // 0 = 无限重连（云端模式）
+    private const int MaxLanReconnectAttempts = 5;
 
     public bool IsConnected => _client?.IsConnected ?? false;
     public string? DeviceId => _deviceId;
@@ -34,6 +42,10 @@ public class MqttService : IDisposable
 
         await DisconnectAsync();
         _deviceId = deviceId;
+        // 云端模式保持自动重连（由官方 MQTT 服务器提供稳定连接）
+        _maxReconnectFailures = 0;
+        _everConnected = false;
+        _consecutiveFailures = 0;
 
         var tlsOptions = new MqttClientTlsOptions
         {
@@ -64,14 +76,19 @@ public class MqttService : IDisposable
         await _client.StartAsync(_options);
     }
 
-    public async Task ConnectLocalAsync(string ip, string accessCode)
+    public async Task ConnectLocalAsync(string ip, string accessCode, string? deviceId = null)
     {
         DebugService.Log("MQTT", $"========== 连接局域网 MQTT ==========");
         DebugService.Log("MQTT", $"IP: {ip}:8883");
         DebugService.Log("MQTT", $"访问码: {accessCode?.Substring(0, Math.Min(4, accessCode?.Length ?? 0))}****");
+        DebugService.Log("MQTT", $"设备ID: {deviceId ?? "(未填写，将自动发现)"}");
 
         await DisconnectAsync();
-        _deviceId = null;
+        _deviceId = deviceId;
+        // 局域网模式：限制重连次数，连接失败达到上限后停止，避免无限循环
+        _maxReconnectFailures = MaxLanReconnectAttempts;
+        _everConnected = false;
+        _consecutiveFailures = 0;
 
         var tlsOptions = new MqttClientTlsOptions
         {
@@ -82,9 +99,15 @@ public class MqttService : IDisposable
             IgnoreCertificateRevocationErrors = true
         };
 
+        // 关键：Bambu 打印机本地 broker 仅完整支持 MQTT 3.1.1。
+        // MQTTnet 默认使用 MQTT 5.0，连接后会被打印机以 NormalDisconnection 断开，
+        // 造成"连接→断开→重连"的死循环。必须强制指定 V311。
         var clientOptions = new MqttClientOptionsBuilder()
+            .WithProtocolVersion(MqttProtocolVersion.V311)
             .WithTcpServer(ip, 8883)
             .WithCredentials("bblp", accessCode)
+            .WithKeepAlivePeriod(TimeSpan.FromSeconds(30))
+            .WithCleanSession()
             .WithTlsOptions(tlsOptions)
             .Build();
 
@@ -105,6 +128,8 @@ public class MqttService : IDisposable
     private async Task OnConnectedAsync(MqttClientConnectedEventArgs arg)
     {
         if (_client == null || string.IsNullOrEmpty(_deviceId)) return;
+        _everConnected = true;
+        _consecutiveFailures = 0;
         DebugService.LogSuccess("MQTT", "云端 MQTT 已连接");
         DebugService.Log("MQTT", $"订阅主题: device/{_deviceId}/report");
         await _client.SubscribeAsync($"device/{_deviceId}/report");
@@ -115,19 +140,46 @@ public class MqttService : IDisposable
     private async Task OnLocalConnectedAsync(MqttClientConnectedEventArgs arg)
     {
         if (_client == null) return;
+        _everConnected = true;
+        _consecutiveFailures = 0;
         DebugService.LogSuccess("MQTT", "局域网 MQTT 已连接");
-        DebugService.Log("MQTT", "订阅主题: device/+/report");
-        await _client.SubscribeAsync("device/+/report");
+
+        // 优先订阅具体主题（与官方客户端一致，避免通配符订阅不被本地 broker 支持）
+        if (!string.IsNullOrEmpty(_deviceId))
+        {
+            DebugService.Log("MQTT", $"订阅主题: device/{_deviceId}/report");
+            await _client.SubscribeAsync($"device/{_deviceId}/report");
+        }
+        else
+        {
+            DebugService.Log("MQTT", "订阅主题: device/+/report（等待自动发现设备）");
+            await _client.SubscribeAsync("device/+/report");
+        }
+
         ConnectionStateChanged?.Invoke(this, (true, "已连接 (本地)"));
         StartPushallLoop();
     }
 
-    private Task OnDisconnectedAsync(MqttClientDisconnectedEventArgs arg)
+    private async Task OnDisconnectedAsync(MqttClientDisconnectedEventArgs arg)
     {
         DebugService.LogWarning("MQTT", $"MQTT 已断开: {arg.Reason}");
-        ConnectionStateChanged?.Invoke(this, (false, "已断开"));
         StopPushallLoop();
-        return Task.CompletedTask;
+
+        // 主动断开时不再通知 UI，避免干扰手动断开流程
+        if (_disconnecting)
+            return;
+
+        _consecutiveFailures++;
+        // 局域网模式下：从未成功连接过且失败次数达到上限时，停止重连并清理
+        if (_maxReconnectFailures > 0 && !_everConnected && _consecutiveFailures >= _maxReconnectFailures)
+        {
+            DebugService.LogError("MQTT", $"局域网连接连续失败 {_maxReconnectFailures} 次，停止重连");
+            ConnectionStateChanged?.Invoke(this, (false, "连接失败：多次重试无响应（请检查 IP 与访问码）"));
+            await DisconnectAsync();
+            return;
+        }
+
+        ConnectionStateChanged?.Invoke(this, (false, "已断开"));
     }
 
     private Task OnMessageReceivedAsync(MqttApplicationMessageReceivedEventArgs arg)
@@ -228,6 +280,7 @@ public class MqttService : IDisposable
         try
         {
             DebugService.Log("MQTT", "正在断开 MQTT 连接...");
+            _disconnecting = true;
             StopPushallLoop();
 
             var client = _client;
@@ -241,10 +294,13 @@ public class MqttService : IDisposable
             }
 
             _deviceId = null;
+            _everConnected = false;
+            _consecutiveFailures = 0;
             DebugService.Log("MQTT", "MQTT 已断开");
         }
         finally
         {
+            _disconnecting = false;
             _disconnectLock.Release();
         }
     }

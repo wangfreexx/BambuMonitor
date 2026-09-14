@@ -87,3 +87,23 @@ public class NullToBoolConverter : IValueConverter
         throw new NotImplementedException();
     }
 }
+
+/// <summary>
+/// 根据值是否为 null 返回 Visibility（支持 invert 参数）。
+/// 注意：不要用返回 bool 的转换器绑定 Visibility，WPF 不会自动把 bool 转成 Visibility。
+/// </summary>
+public class NullToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        bool invert = parameter?.ToString()?.ToLower() == "invert";
+        bool result = value != null;
+        if (invert) result = !result;
+        return result ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        throw new NotImplementedException();
+    }
+}

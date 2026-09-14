@@ -4,16 +4,16 @@
 winexe
 C#
 .cs
-F:\learn\C#\BambuMonitor\obj\Debug\net7.0-windows\
+E:\learn\C#\BambuMonitor\obj\Debug\net7.0-windows\
 BambuMonitor
 none
 false
-TRACE;DEBUG;NET;NET7_0;NETCOREAPP;WINDOWS;WINDOWS7_0;NET5_0_OR_GREATER;NET6_0_OR_GREATER;NET7_0_OR_GREATER;NETCOREAPP3_0_OR_GREATER;NETCOREAPP3_1_OR_GREATER;WINDOWS7_0_OR_GREATER
-F:\learn\C#\BambuMonitor\App.xaml
+TRACE;DEBUG;NET;NET7_0;NETCOREAPP
+E:\learn\C#\BambuMonitor\App.xaml
 3-1072201594
 11303011949
 161777457287
-2021319596740
+202-1529974083
 MainWindow.xaml;Views\LoginWindow.xaml;Views\VideoPopupWindow.xaml;
 
 False

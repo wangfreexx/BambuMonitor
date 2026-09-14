@@ -23,6 +23,7 @@ bld/
 [Bb]in/
 [Oo]bj/
 [Ll]og/
+obj/
 
 # Visual Studio 2015 cache/options directory
 .vs/
@@ -50,6 +51,7 @@ artifacts/
 
 # VS Code
 .vscode/
+.vs/
 
 *_i.c
 *_p.c

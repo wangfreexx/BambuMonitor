@@ -18,6 +18,9 @@ public class LanConfig
 
     [JsonPropertyName("access_code")]
     public string AccessCode { get; set; } = string.Empty;
+
+    [JsonPropertyName("device_id")]
+    public string DeviceId { get; set; } = string.Empty;
 }
 
 public class UserProfile
@@ -27,6 +30,15 @@ public class UserProfile
 
     [JsonPropertyName("name")]
     public string Name { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// 应用级偏好设置（与登录/局域网配置无关的独立小配置）
+/// </summary>
+public class AppPrefs
+{
+    [JsonPropertyName("mode")]
+    public string Mode { get; set; } = "云端";
 }
 
 public class LoginResponse

@@ -17,6 +17,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly MqttService _mqttService = new();
     private VideoStreamService? _videoService;
     private DispatcherTimer? _uiUpdateTimer;
+    // 防止视频流被重复启动的标志（异步连接期间置位）
+    private bool _isVideoStarting;
 
     // 缓存上一次的喷嘴/热床目标温度，用于在 MQTT 数据缺失时保持显示
     private double _lastNozzleTarget;
@@ -47,6 +49,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private string _lanAccessCode = string.Empty;
+
+    [ObservableProperty]
+    private string _lanDeviceId = string.Empty;
 
     [ObservableProperty]
     private string _lanStatus = string.Empty;
@@ -116,6 +121,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _mqttService.ConnectionStateChanged += OnMqttConnectionStateChanged;
         _mqttService.StatusReceived += OnMqttStatusReceived;
 
+        // 加载上次使用的模式（云端/局域网），默认打开上次选择
+        var prefs = ConfigService.LoadPrefs();
+        if (prefs != null && (prefs.Mode == "局域网" || prefs.Mode == "云端"))
+        {
+            _currentMode = prefs.Mode;
+            DebugService.Log("MAIN", $"加载上次模式: {_currentMode}");
+        }
+
         _uiUpdateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _uiUpdateTimer.Tick += (_, _) => { };
         _uiUpdateTimer.Start();
@@ -125,6 +138,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     partial void OnCurrentModeChanged(string value)
     {
         DebugService.Log("MAIN", $"模式切换为: {value}");
+        // 记住当前选择的模式，下次启动默认打开
+        ConfigService.SavePrefs(new AppPrefs { Mode = value });
         if (value == "局域网")
         {
             _ = DisconnectCloudAsync();
@@ -134,6 +149,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         else
         {
+            // 切回云端时，取消局域网连接状态订阅，避免事件泄漏
+            _mqttService.ConnectionStateChanged -= OnLanMqttConnectionStateChanged;
             StopVideo();
             _ = DisconnectMqttAsync();
             Devices.Clear();
@@ -168,7 +185,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private async Task ConnectLanAsync()
     {
         DebugService.Log("MAIN", $"========== 局域网连接 ==========");
-        DebugService.Log("MAIN", $"IP: {LanIp}, 访问码长度: {LanAccessCode?.Length ?? 0}");
+        DebugService.Log("MAIN", $"IP: {LanIp}, 访问码长度: {LanAccessCode?.Length ?? 0}, 设备ID: {LanDeviceId}");
 
         if (string.IsNullOrWhiteSpace(LanIp) || string.IsNullOrWhiteSpace(LanAccessCode))
         {
@@ -176,13 +193,27 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        ConfigService.SaveLanConfig(new LanConfig { Ip = LanIp, AccessCode = LanAccessCode });
+        ConfigService.SaveLanConfig(new LanConfig { Ip = LanIp, AccessCode = LanAccessCode, DeviceId = LanDeviceId });
         LanStatus = "🔄 正在连接...";
         StopVideo();
         await DisconnectMqttAsync();
 
+        // 先取消旧订阅再重新订阅，避免重复点击时事件处理器无限累积
+        _mqttService.ConnectionStateChanged -= OnLanMqttConnectionStateChanged;
         _mqttService.ConnectionStateChanged += OnLanMqttConnectionStateChanged;
-        await _mqttService.ConnectLocalAsync(LanIp, LanAccessCode);
+        await _mqttService.ConnectLocalAsync(LanIp, LanAccessCode, LanDeviceId);
+    }
+
+    [RelayCommand]
+    private async Task DisconnectLanAsync()
+    {
+        DebugService.Log("MAIN", "========== 断开局域网连接 ==========");
+        _mqttService.ConnectionStateChanged -= OnLanMqttConnectionStateChanged;
+        StopVideo();
+        await DisconnectMqttAsync();
+        LanStatus = "已断开";
+        LanDeviceInfo = "🏠 局域网 — 未连接";
+        IsPrinterOnline = false;
     }
 
     private void OnLanMqttConnectionStateChanged(object? sender, (bool Success, string Message) e)
@@ -193,7 +224,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (e.Success)
             {
                 LanStatus = "✅ 已连接";
-                LanDeviceInfo = $"🏠 局域网设备 — {LanIp}\n   🟢 在线";
+                var devId = string.IsNullOrEmpty(_mqttService.DeviceId)
+                    ? LanDeviceId
+                    : _mqttService.DeviceId!;
+                LanDeviceInfo = string.IsNullOrEmpty(devId)
+                    ? $"🏠 局域网设备 — {LanIp}\n   🟢 在线"
+                    : $"🏠 局域网设备 — {LanIp} (SN: {devId})\n   🟢 在线";
                 MqttStatus = $"● MQTT: {e.Message}";
                 IsPrinterOnline = true;
                 _ = StartVideoAsync();
@@ -479,25 +515,50 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task StartVideoAsync()
     {
-        DebugService.Log("VIDEO", "启动视频流...");
-        if (string.IsNullOrEmpty(LanIp) || string.IsNullOrEmpty(LanAccessCode))
+        try
         {
-            DebugService.LogWarning("VIDEO", "IP 或访问码为空，无法启动视频");
-            return;
-        }
-        StopVideo();
+            DebugService.Log("VIDEO", "启动视频流...");
+            if (string.IsNullOrEmpty(LanIp) || string.IsNullOrEmpty(LanAccessCode))
+            {
+                DebugService.LogWarning("VIDEO", "IP 或访问码为空，无法启动视频");
+                return;
+            }
 
-        _videoService = new VideoStreamService(LanIp, LanAccessCode);
-        _videoService.FrameReceived += OnVideoFrameReceived;
+            // 防重入：已有正在运行的视频流，或正在启动过程中时，直接跳过，避免重复启动把旧流杀掉
+            if (_videoService is { IsRunning: true } || _isVideoStarting)
+            {
+                DebugService.Log("VIDEO", "视频流已在运行或正在启动，跳过重复启动");
+                return;
+            }
 
-        if (await _videoService.ConnectAsync())
-        {
-            DebugService.LogSuccess("VIDEO", "视频流连接成功");
-            _videoService.Start();
+            _isVideoStarting = true;
+            StopVideo();
+
+            _videoService = new VideoStreamService(LanIp, LanAccessCode);
+            _videoService.FrameReceived += OnVideoFrameReceived;
+
+            if (await _videoService.ConnectAsync())
+            {
+                DebugService.LogSuccess("VIDEO", "视频流连接成功");
+                _videoService.Start();
+            }
+            else
+            {
+                DebugService.LogError("VIDEO", "视频流连接失败");
+                _videoService.Dispose();
+                _videoService = null;
+            }
         }
-        else
+        catch (Exception ex)
         {
-            DebugService.LogError("VIDEO", "视频流连接失败");
+            // 视频流失败绝不影响其他功能（MQTT 连接、状态显示等），仅记录日志并清理
+            DebugService.LogError("VIDEO", $"视频流启动异常: {ex.Message}");
+            _videoService?.Dispose();
+            _videoService = null;
+        }
+        finally
+        {
+            _isVideoStarting = false;
         }
     }
 
@@ -626,8 +687,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             LanIp = saved.Ip;
             LanAccessCode = saved.AccessCode;
+            LanDeviceId = saved.DeviceId;
             LanStatus = "已加载保存的配置";
-            DebugService.Log("MAIN", $"已加载配置: {saved.Ip}");
+            DebugService.Log("MAIN", $"已加载配置: {saved.Ip}, 设备ID: {saved.DeviceId}");
         }
         else
         {
@@ -657,6 +719,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         DebugService.Log("MAIN", "应用程序关闭，清理资源");
+        _mqttService.ConnectionStateChanged -= OnLanMqttConnectionStateChanged;
         StopVideo();
         _ = DisconnectMqttAsync();
         _mqttService.Dispose();

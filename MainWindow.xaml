@@ -23,6 +23,7 @@
         <conv:OnlineStatusConverter x:Key="OnlineStatus" />
         <conv:StateMapConverter x:Key="StateMap" />
         <conv:NullToBoolConverter x:Key="NullToBool" />
+        <conv:NullToVisibilityConverter x:Key="NullToVis" />
 
         <Style x:Key="NavButton" TargetType="RadioButton">
             <Setter Property="Foreground" Value="White"/>
@@ -161,13 +162,19 @@
                 Padding="15,8" Visibility="{Binding IsLanMode, Converter={StaticResource BoolToVis}}">
             <StackPanel Orientation="Horizontal">
                 <TextBlock Text="IP 地址:" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="13"/>
-                <TextBox Text="{Binding LanIp}" Width="140" VerticalAlignment="Center" 
+                <TextBox Text="{Binding LanIp}" Width="130" VerticalAlignment="Center" 
                          FontSize="13" Padding="4,2"/>
-                <TextBlock Text="访问码:" VerticalAlignment="Center" Margin="15,0,8,0" FontSize="13"/>
-                <PasswordBox x:Name="LanPasswordBox" Width="140" VerticalAlignment="Center" 
-                             FontSize="13" Padding="4,2"/>
+                <TextBlock Text="访问码:" VerticalAlignment="Center" Margin="12,0,8,0" FontSize="13"/>
+                <TextBox Text="{Binding LanAccessCode, UpdateSourceTrigger=PropertyChanged}" 
+                         Width="120" VerticalAlignment="Center" FontSize="13" Padding="4,2"/>
+                <TextBlock Text="设备ID:" VerticalAlignment="Center" Margin="12,0,8,0" FontSize="13"/>
+                <TextBox Text="{Binding LanDeviceId, UpdateSourceTrigger=PropertyChanged}" 
+                         Width="120" VerticalAlignment="Center" FontSize="13" Padding="4,2"
+                         ToolTip="打印机序列号，如 01K00X1C12345678（可留空自动发现）"/>
                 <Button Content="🔗 连接" Command="{Binding ConnectLanCommand}" 
                         Style="{StaticResource ActionButton}" Margin="10,0,0,0"/>
+                <Button Content="⏹ 断开" Command="{Binding DisconnectLanCommand}" 
+                        Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"/>
                 <TextBlock Text="{Binding LanStatus}" VerticalAlignment="Center" Margin="10,0,0,0"
                            Foreground="#4caf50" FontSize="12"/>
             </StackPanel>
@@ -189,12 +196,14 @@
             <!-- 左侧：设备列表 + 状态 -->
             <Grid Grid.Column="0">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" MinHeight="200"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
-                <!-- 设备卡片 -->
-                <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,10">
+                <!-- 设备卡片（仅云端模式有意义，局域网模式整卡隐藏） -->
+                <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,10"
+                        MinHeight="200"
+                        Visibility="{Binding IsCloudMode, Converter={StaticResource BoolToVis}}">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -409,7 +418,7 @@
                                    RenderOptions.BitmapScalingMode="LowQuality"/>
                             <TextBlock Text="等待连接..." HorizontalAlignment="Center" VerticalAlignment="Center"
                                        Foreground="Gray" FontSize="14"
-                                       Visibility="{Binding VideoFrame, Converter={StaticResource BoolToVis}, ConverterParameter=invert}"/>
+                                       Visibility="{Binding VideoFrame, Converter={StaticResource NullToVis}, ConverterParameter=invert}"/>
                         </Grid>
                     </Border>
                     <Button Grid.Row="2" Content="🪟 弹出画面" Command="{Binding ShowVideoPopupCommand}" 

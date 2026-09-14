@@ -9,6 +9,7 @@ public static class ConfigService
     private static readonly string AppDirectory = AppContext.BaseDirectory;
     private static readonly string TokenPath = Path.Combine(AppDirectory, "bambu_token.json");
     private static readonly string LanConfigPath = Path.Combine(AppDirectory, "bambu_lan_config.json");
+    private static readonly string PrefsPath = Path.Combine(AppDirectory, "bambu_prefs.json");
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -58,5 +59,26 @@ public static class ConfigService
     public static void ClearLanConfig()
     {
         if (File.Exists(LanConfigPath)) File.Delete(LanConfigPath);
+    }
+
+    public static void SavePrefs(AppPrefs prefs)
+    {
+        try
+        {
+            var json = JsonSerializer.Serialize(prefs, JsonOptions);
+            File.WriteAllText(PrefsPath, json);
+        }
+        catch { /* 忽略保存失败，不影响主流程 */ }
+    }
+
+    public static AppPrefs? LoadPrefs()
+    {
+        if (!File.Exists(PrefsPath)) return null;
+        try
+        {
+            var json = File.ReadAllText(PrefsPath);
+            return JsonSerializer.Deserialize<AppPrefs>(json, JsonOptions);
+        }
+        catch { return null; }
     }
 }

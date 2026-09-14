@@ -42,7 +42,7 @@
         </Border>
 
         <!-- 视频显示 -->
-        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+        <ScrollViewer x:Name="VideoScroll" Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                       Background="#1a1a1a">
             <Image x:Name="VideoImage" Stretch="None" RenderOptions.BitmapScalingMode="LowQuality"/>
         </ScrollViewer>
