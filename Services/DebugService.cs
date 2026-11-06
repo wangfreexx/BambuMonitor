@@ -1,12 +1,15 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 
 namespace BambuMonitor.Services;
 
 public static class DebugService
 {
+#if DEBUG
     private static bool _consoleAllocated = false;
     private static readonly object Lock = new();
+#endif
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool AllocConsole();
@@ -120,8 +123,50 @@ public static class DebugService
         }
         catch
         {
-            Log($"[{tag}] 原始内容: {json}");
+            // 解析失败时也不能把原始报文打出来，里面可能含 token / 密码
+            Log($"[{tag}] 原始内容: {RedactJson(json)}");
         }
 #endif
+    }
+
+    /// <summary>
+    /// 输出 JSON，但自动把敏感字段的值替换为 ***。
+    /// 登录请求（密码/验证码）、登录响应（accessToken）等一律走这个方法。
+    /// </summary>
+    [Conditional("DEBUG")]
+    public static void LogJsonSafe(string tag, string json)
+    {
+#if DEBUG
+        LogJson(tag, RedactJson(json));
+#endif
+    }
+
+    /// <summary>
+    /// 普通日志里展示凭据/账号时使用的掩码，例如 ab***yz (长度 24)
+    /// </summary>
+    public static string Mask(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return "(空)";
+        if (value.Length <= 4) return new string('*', value.Length);
+        return $"{value[..2]}***{value[^2..]} (长度 {value.Length})";
+    }
+
+    private static readonly Regex SensitiveJsonValue = new(
+        "\"(?<key>password|passwd|pwd|code|accessToken|access_token|refreshToken|token|tfaKey|tfa_key|access_code|authorization|phone|email|account)\"\\s*:\\s*\"(?:[^\"\\\\]|\\\\.)*\"",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static string RedactJson(string json)
+    {
+        if (string.IsNullOrEmpty(json)) return json;
+        try
+        {
+            return SensitiveJsonValue.Replace(json,
+                m => $"\"{m.Groups["key"].Value}\": \"***\"");
+        }
+        catch
+        {
+            // 正则万一出问题，宁可什么都不输出，也不要泄漏原文
+            return "(已隐藏：日志脱敏失败)";
+        }
     }
 }

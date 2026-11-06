@@ -2,7 +2,6 @@ using System.IO;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Windows.Media.Imaging;
-using BambuMonitor.Services;
 
 namespace BambuMonitor.Services;
 
@@ -11,9 +10,16 @@ public class VideoStreamService : IDisposable
     private TcpClient? _tcpClient;
     private SslStream? _sslStream;
     private CancellationTokenSource? _cts;
+    private CancellationToken _stopToken;
     private Task? _streamTask;
     private readonly string _ip;
     private readonly string _accessCode;
+    private DateTime _lastFrameLog = DateTime.MinValue;
+
+    // 一帧数据（帧头 + JPEG）的最长等待时间。Bambu 相机待机时帧间隔较长，
+    // 但打印机停止推流时必须超时重连，否则 ReadAsync 会永久阻塞、画面停住不动。
+    private const int FrameTimeoutSeconds = 30;
+    private const int ReconnectDelayMs = 3000;
 
     public event EventHandler<BitmapImage>? FrameReceived;
     public bool IsRunning { get; private set; }
@@ -30,24 +36,30 @@ public class VideoStreamService : IDisposable
         try
         {
             DebugService.Log("VIDEO", $"正在连接视频流: {_ip}:6000");
-            _tcpClient = new TcpClient();
-            _tcpClient.NoDelay = true;
-            // 超时放宽到 30 秒：Bambu 相机待机时帧间隔可能较长，
-            // 过短的超时会在收到下一帧前断流，导致画面冻结在第一帧
-            _tcpClient.ReceiveTimeout = 30000;
-            await _tcpClient.ConnectAsync(_ip, 6000);
+            _tcpClient = new TcpClient { NoDelay = true };
+
+            // 注意：TcpClient.ReceiveTimeout 只作用于同步 Receive，对 ReadAsync 完全无效。
+            // 真正的读超时由 StreamLoopAsync 中的 CancellationToken 实现。
+            using (var connectCts = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+                await _tcpClient.ConnectAsync(_ip, 6000, connectCts.Token);
             DebugService.Log("VIDEO", "TCP 连接成功，开始 TLS 握手...");
 
             // 注意：验证回调只能设置在 SslClientAuthenticationOptions 中，
             // 不能同时在 SslStream 构造函数里设置，否则会抛出 InvalidOperationException
             var sslStream = new SslStream(_tcpClient.GetStream(), false);
-            await sslStream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
-            {
-                TargetHost = _ip,
-                EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12,
-                RemoteCertificateValidationCallback = (sender, cert, chain, errors) => true
-            });
+            // 先记录引用，握手或认证失败时 Disconnect() 才能把它一并释放
             _sslStream = sslStream;
+            using (var handshakeCts = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+            {
+                await sslStream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                {
+                    TargetHost = _ip,
+                    EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12,
+                    // 视频端口 6000 用的自签名证书可能与 8883 不同，按端口分别做指纹固定
+                    RemoteCertificateValidationCallback = (sender, cert, chain, errors) =>
+                        TlsPinningService.Validate(_ip, 6000, cert)
+                }, handshakeCts.Token);
+            }
             DebugService.Log("VIDEO", "TLS 握手成功");
 
             // 发送认证包（共 80 字节，参考官方生态实现）：
@@ -81,6 +93,8 @@ public class VideoStreamService : IDisposable
         if (IsRunning) return;
         IsRunning = true;
         _cts = new CancellationTokenSource();
+        // 保存 token 值：Dispose() 释放 CTS 之后，后台循环仍可安全地读取该 token
+        _stopToken = _cts.Token;
         _streamTask = Task.Run(StreamLoopAsync);
         DebugService.Log("VIDEO", "视频流线程已启动");
     }
@@ -96,9 +110,8 @@ public class VideoStreamService : IDisposable
     private async Task StreamLoopAsync()
     {
         DebugService.Log("VIDEO", "进入视频流接收循环");
-        const int reconnectDelayMs = 3000;
 
-        while (IsRunning && !_cts!.Token.IsCancellationRequested)
+        while (IsRunning && !_stopToken.IsCancellationRequested)
         {
             try
             {
@@ -108,17 +121,23 @@ public class VideoStreamService : IDisposable
                     DebugService.Log("VIDEO", "视频流连接已断开，正在重连...");
                     if (!await ConnectAsync())
                     {
-                        await WaitOrCancel(reconnectDelayMs);
+                        await WaitOrCancel(ReconnectDelayMs);
                         continue;
                     }
                     DebugService.LogSuccess("VIDEO", "视频流重连成功");
                 }
 
-                var header = await ReadExactAsync(16);
-                if (header == null || header.Length < 16)
+                // 每帧独立超时：覆盖「帧头 + 帧数据」整体，避免半帧永久卡住。
+                // 与停止 token 链接，主动停止时能立刻中止读操作。
+                using var frameCts = CancellationTokenSource.CreateLinkedTokenSource(_stopToken);
+                frameCts.CancelAfter(TimeSpan.FromSeconds(FrameTimeoutSeconds));
+
+                var header = await ReadExactAsync(16, frameCts.Token);
+                if (header == null)
                 {
-                    DebugService.LogWarning("VIDEO", "读取帧头失败（连接已关闭），等待重连");
+                    DebugService.LogWarning("VIDEO", "读取帧头失败/超时（连接已关闭），等待重连");
                     Disconnect();
+                    await WaitOrCancel(ReconnectDelayMs);
                     continue;
                 }
 
@@ -128,38 +147,50 @@ public class VideoStreamService : IDisposable
                     // 帧长度非法说明读取已错位，直接重连恢复，避免继续读脏数据
                     DebugService.LogWarning("VIDEO", $"非法帧长度: {payloadSize}，重新连接恢复");
                     Disconnect();
+                    await WaitOrCancel(ReconnectDelayMs);
                     continue;
                 }
 
-                var jpegData = await ReadExactAsync((int)payloadSize);
+                var jpegData = await ReadExactAsync((int)payloadSize, frameCts.Token);
                 if (jpegData == null)
                 {
-                    DebugService.LogWarning("VIDEO", "读取帧数据失败（连接已关闭），等待重连");
+                    DebugService.LogWarning("VIDEO", "读取帧数据失败/超时（连接已关闭），等待重连");
                     Disconnect();
+                    await WaitOrCancel(ReconnectDelayMs);
                     continue;
                 }
 
                 if (jpegData.Length > 2 && jpegData[0] == 0xFF && jpegData[1] == 0xD8 &&
                     jpegData[^2] == 0xFF && jpegData[^1] == 0xD9)
                 {
-                    var bitmap = await Task.Run(() =>
+                    // 当前已在线程池线程，直接解码即可，无需再套一层 Task.Run
+                    BitmapImage? bitmap;
+                    try
                     {
-                        try
-                        {
-                            var img = new BitmapImage();
-                            img.BeginInit();
-                            img.StreamSource = new MemoryStream(jpegData);
-                            img.CacheOption = BitmapCacheOption.OnLoad;
-                            img.EndInit();
-                            img.Freeze();
-                            return img;
-                        }
-                        catch { return null; }
-                    });
+                        using var ms = new MemoryStream(jpegData);
+                        var img = new BitmapImage();
+                        img.BeginInit();
+                        img.StreamSource = ms;
+                        img.CacheOption = BitmapCacheOption.OnLoad;
+                        img.EndInit();
+                        img.Freeze();   // 冻结后才能跨线程交给 UI
+                        bitmap = img;
+                    }
+                    catch (Exception ex)
+                    {
+                        DebugService.LogWarning("VIDEO", $"JPEG 解码失败: {ex.Message}");
+                        bitmap = null;
+                    }
 
                     if (bitmap != null)
                     {
-                        DebugService.Log("VIDEO", $"收到视频帧: {jpegData.Length} 字节");
+                        // Debug 下逐帧写控制台开销很大，会明显拖慢帧率，这里做节流
+                        var now = DateTime.Now;
+                        if ((now - _lastFrameLog).TotalSeconds >= 2)
+                        {
+                            _lastFrameLog = now;
+                            DebugService.Log("VIDEO", $"视频帧接收中: {jpegData.Length} 字节");
+                        }
                         FrameReceived?.Invoke(this, bitmap);
                     }
                 }
@@ -174,7 +205,7 @@ public class VideoStreamService : IDisposable
                 if (IsRunning)
                     DebugService.LogError("VIDEO", $"视频流错误: {ex.Message}");
                 Disconnect();
-                await WaitOrCancel(reconnectDelayMs);
+                await WaitOrCancel(ReconnectDelayMs);
             }
         }
 
@@ -185,18 +216,39 @@ public class VideoStreamService : IDisposable
 
     private async Task WaitOrCancel(int delayMs)
     {
-        try { await Task.Delay(delayMs, _cts!.Token); }
+        try { await Task.Delay(delayMs, _stopToken); }
         catch (OperationCanceledException) { }
     }
 
-    private async Task<byte[]?> ReadExactAsync(int count)
+    private async Task<byte[]?> ReadExactAsync(int count, CancellationToken ct)
     {
-        if (_sslStream == null) return null;
+        var stream = _sslStream;
+        if (stream == null) return null;
+
         var buffer = new byte[count];
         int read = 0;
         while (read < count)
         {
-            var chunk = await _sslStream.ReadAsync(buffer, read, count - read);
+            int chunk;
+            try
+            {
+                chunk = await stream.ReadAsync(buffer.AsMemory(read, count - read), ct);
+            }
+            catch (OperationCanceledException)
+            {
+                // 主动停止或帧超时，交给上层决定退出还是重连
+                return null;
+            }
+            catch (IOException)
+            {
+                // 取消异步读 / 连接被重置时 SslStream 也可能抛 IOException
+                return null;
+            }
+            catch (ObjectDisposedException)
+            {
+                return null;
+            }
+
             if (chunk == 0) return null;
             read += chunk;
         }

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -16,9 +17,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private BambuApiService _apiService = new();
     private readonly MqttService _mqttService = new();
     private VideoStreamService? _videoService;
-    private DispatcherTimer? _uiUpdateTimer;
     // 防止视频流被重复启动的标志（异步连接期间置位）
     private bool _isVideoStarting;
+
+    // 当前已弹出的视频窗口（同一时间只保留一个，窗口关闭时置空）
+    private Views.VideoPopupWindow? _videoPopup;
+
+    // 帧合并：视频帧来自后台线程，只把「最新一帧」投递到 UI 队列。
+    // 若每帧都排队，帧率高于 UI 处理能力时 Dispatcher 队列会持续积压，
+    // 表现就是画面卡住不动、界面响应变慢。
+    private readonly object _frameLock = new();
+    private BitmapImage? _pendingFrame;
+    private bool _frameUpdateQueued;
 
     // 缓存上一次的喷嘴/热床目标温度，用于在 MQTT 数据缺失时保持显示
     private double _lastNozzleTarget;
@@ -121,6 +131,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _mqttService.ConnectionStateChanged += OnMqttConnectionStateChanged;
         _mqttService.StatusReceived += OnMqttStatusReceived;
 
+        // 旧版本明文凭据文件在启动时统一升级为加密存储，避免长期以明文留在磁盘上
+        ConfigService.LoadLanConfig();
+        ConfigService.LoadToken();
+
         // 加载上次使用的模式（云端/局域网），默认打开上次选择
         var prefs = ConfigService.LoadPrefs();
         if (prefs != null && (prefs.Mode == "局域网" || prefs.Mode == "云端"))
@@ -129,9 +143,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             DebugService.Log("MAIN", $"加载上次模式: {_currentMode}");
         }
 
-        _uiUpdateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
-        _uiUpdateTimer.Tick += (_, _) => { };
-        _uiUpdateTimer.Start();
         OnCurrentModeChanged(CurrentMode);
     }
 
@@ -162,7 +173,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     partial void OnSelectedDeviceChanged(DeviceInfo? value)
     {
         if (value == null) return;
-        DebugService.Log("MAIN", $"选择设备: {value.Name} ({value.DeviceId})");
+        DebugService.Log("MAIN", $"选择设备: {value.Name} ({DebugService.Mask(value.DeviceId)})");
         IsPrinterOnline = value.Online;
         _ = LoadDeviceImageAsync(value.DisplayModel);
         ResetStatus();
@@ -185,7 +196,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private async Task ConnectLanAsync()
     {
         DebugService.Log("MAIN", $"========== 局域网连接 ==========");
-        DebugService.Log("MAIN", $"IP: {LanIp}, 访问码长度: {LanAccessCode?.Length ?? 0}, 设备ID: {LanDeviceId}");
+        DebugService.Log("MAIN", $"IP: {LanIp}, 访问码: {(string.IsNullOrEmpty(LanAccessCode) ? "未设置" : "已设置")}, 设备ID: {DebugService.Mask(LanDeviceId)}");
 
         if (string.IsNullOrWhiteSpace(LanIp) || string.IsNullOrWhiteSpace(LanAccessCode))
         {
@@ -211,6 +222,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _mqttService.ConnectionStateChanged -= OnLanMqttConnectionStateChanged;
         StopVideo();
         await DisconnectMqttAsync();
+        // 断开时清掉该设备的证书指纹：打印机换过自签名证书后重连可重新记录
+        TlsPinningService.ClearPin(LanIp);
         LanStatus = "已断开";
         LanDeviceInfo = "🏠 局域网 — 未连接";
         IsPrinterOnline = false;
@@ -264,7 +277,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _apiService.Uid = loginWindow.ApiService.Uid;
             IsLoggedIn = true;
             CloudUserInfo = $"👤 {loginWindow.UserName}  |  {_apiService.Region}";
-            ConfigService.SaveToken(new AppConfig { Region = _apiService.Region, Token = _apiService.Token });
+            ConfigService.SaveToken(new AppConfig { Region = _apiService.Region, Token = _apiService.Token ?? string.Empty });
             await RefreshDevicesAsync();
         }
         else
@@ -351,8 +364,30 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void ShowVideoPopup()
     {
         DebugService.Log("MAIN", "弹出视频窗口");
-        if (VideoFrame == null) return;
-        var popup = new Views.VideoPopupWindow(VideoFrame);
+        if (VideoFrame == null)
+        {
+            MessageBox.Show("当前还没有视频画面，请先连接局域网打印机。", "暂无画面",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        // 已打开就直接激活，避免重复开窗后多个窗口同时抢帧
+        if (_videoPopup is { IsVisible: true })
+        {
+            _videoPopup.Activate();
+            return;
+        }
+
+        // 只传「第一帧」用于立即出画面，后续帧由 OnVideoFrameReceived -> UpdateFrame 持续推送
+        var popup = new Views.VideoPopupWindow(VideoFrame)
+        {
+            Owner = Application.Current.MainWindow
+        };
+        popup.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_videoPopup, popup)) _videoPopup = null;
+        };
+        _videoPopup = popup;
         popup.Show();
     }
 
@@ -380,7 +415,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (!string.IsNullOrEmpty(model) && PrinterModel != model)
         {
             PrinterModel = model;
-            var noChamberAux = model.Contains("A1")|| model.Contains("a1") && !model.Contains("X1") && !model.Contains("P1");
+            // 注意 && 优先级高于 ||，原写法少了括号；统一用忽略大小写判断
+            var noChamberAux = model.Contains("A1", StringComparison.OrdinalIgnoreCase)
+                               && !model.Contains("X1", StringComparison.OrdinalIgnoreCase)
+                               && !model.Contains("P1", StringComparison.OrdinalIgnoreCase);
             ShowChamber = !noChamberAux;
             ShowAuxFans = !noChamberAux;
             DebugService.Log("MAIN", $"检测到打印机型号: {model}，腔体/辅扇显示: {ShowChamber}");
@@ -545,16 +583,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
             else
             {
                 DebugService.LogError("VIDEO", "视频流连接失败");
-                _videoService.Dispose();
-                _videoService = null;
+                StopVideo();
             }
         }
         catch (Exception ex)
         {
             // 视频流失败绝不影响其他功能（MQTT 连接、状态显示等），仅记录日志并清理
             DebugService.LogError("VIDEO", $"视频流启动异常: {ex.Message}");
-            _videoService?.Dispose();
-            _videoService = null;
+            StopVideo();
         }
         finally
         {
@@ -564,15 +600,49 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnVideoFrameReceived(object? sender, BitmapImage frame)
     {
-        Application.Current.Dispatcher.Invoke(() => VideoFrame = frame);
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher == null) return;
+
+        // 只保留最新帧，并且同一时刻只允许一个待处理的 UI 更新。
+        // 原来的同步 Dispatcher.Invoke 会阻塞接收线程，帧率高时还会让画面「卡住」。
+        lock (_frameLock)
+        {
+            _pendingFrame = frame;
+            if (_frameUpdateQueued) return;
+            _frameUpdateQueued = true;
+        }
+
+        dispatcher.BeginInvoke(new Action(FlushVideoFrame), DispatcherPriority.Render);
+    }
+
+    private void FlushVideoFrame()
+    {
+        BitmapImage? frame;
+        lock (_frameLock)
+        {
+            frame = _pendingFrame;
+            _pendingFrame = null;
+            _frameUpdateQueued = false;
+        }
+        if (frame == null) return;
+
+        // 主窗口靠绑定刷新，弹出窗口需要显式推帧，两者共用同一帧对象
+        VideoFrame = frame;
+        _videoPopup?.UpdateFrame(frame);
     }
 
     private void StopVideo()
     {
         DebugService.Log("VIDEO", "停止视频流");
-        _videoService?.Dispose();
+        if (_videoService != null)
+        {
+            _videoService.FrameReceived -= OnVideoFrameReceived;
+            _videoService.Dispose();
+        }
         _videoService = null;
+        lock (_frameLock) { _pendingFrame = null; }
         VideoFrame = null;
+        _videoPopup?.ClearFrame();
     }
 
     private async Task LoadDeviceImageAsync(string modelName)
@@ -689,7 +759,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             LanAccessCode = saved.AccessCode;
             LanDeviceId = saved.DeviceId;
             LanStatus = "已加载保存的配置";
-            DebugService.Log("MAIN", $"已加载配置: {saved.Ip}, 设备ID: {saved.DeviceId}");
+            DebugService.Log("MAIN", $"已加载配置: {saved.Ip}, 设备ID: {DebugService.Mask(saved.DeviceId)}");
         }
         else
         {
@@ -700,7 +770,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>
     /// 判断字符串是否为有效值（非 null、非空、非字符串 "null"）
     /// </summary>
-    private static bool IsValidString(string? value) =>
+    private static bool IsValidString([NotNullWhen(true)] string? value) =>
         !string.IsNullOrEmpty(value) &&
         !value.Equals("null", StringComparison.OrdinalIgnoreCase);
 
@@ -721,8 +791,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         DebugService.Log("MAIN", "应用程序关闭，清理资源");
         _mqttService.ConnectionStateChanged -= OnLanMqttConnectionStateChanged;
         StopVideo();
-        _ = DisconnectMqttAsync();
+        _videoPopup?.Close();
+        _videoPopup = null;
+        // Dispose 内部会同步完成断开（带超时保护），不再 fire-and-forget
         _mqttService.Dispose();
-        _uiUpdateTimer?.Stop();
     }
 }

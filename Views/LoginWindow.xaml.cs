@@ -1,5 +1,5 @@
 using System.Windows;
-using BambuMonitor.Models;
+using System.Windows.Threading;
 using BambuMonitor.Services;
 
 namespace BambuMonitor.Views;
@@ -9,12 +9,9 @@ public partial class LoginWindow : Window
     public BambuApiService? ApiService { get; private set; }
     public string UserName { get; private set; } = string.Empty;
 
-    private string? _currentEmail;
-    private string? _currentPassword;
-    private string? _currentRegion;
-
-    // 验证码倒计时
-    private System.Timers.Timer? _countdownTimer;
+    // 用 DispatcherTimer 在 UI 线程触发，避免 System.Timers.Timer 的 Elapsed
+    // 在窗口关闭后仍 Invoke 到已释放的控件；也不在字段里保存明文密码
+    private DispatcherTimer? _countdownTimer;
     private int _countdownSeconds;
 
     public LoginWindow(BambuApiService existingService)
@@ -38,6 +35,20 @@ public partial class LoginWindow : Window
             if (e.Key == System.Windows.Input.Key.Enter)
                 LoginButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent, LoginButton));
         };
+
+        Closed += (_, _) => _countdownTimer?.Stop();
+    }
+
+    /// <summary>
+    /// 从下拉框取区域名并校验；配置文件损坏或选择异常时回退到默认区域，
+    /// 避免 BambuApiService 因字典查不到而抛 KeyNotFoundException
+    /// </summary>
+    private string SelectedRegion()
+    {
+        var text = (RegionCombo.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Content?.ToString();
+        return !string.IsNullOrEmpty(text) && BambuApiService.Regions.ContainsKey(text)
+            ? text
+            : "中国 (China)";
     }
 
     private void OnLoginModeChanged(object? sender, RoutedEventArgs e)
@@ -59,8 +70,7 @@ public partial class LoginWindow : Window
             return;
         }
 
-        var regionItem = RegionCombo.SelectedItem as System.Windows.Controls.ComboBoxItem;
-        var region = regionItem?.Content?.ToString()?.Replace("System.Windows.Controls.ComboBoxItem: ", "") ?? "全球 (Global)";
+        var region = SelectedRegion();
 
         SendCodeButton.IsEnabled = false;
         SendCodeButton.Content = "发送中...";
@@ -100,28 +110,23 @@ public partial class LoginWindow : Window
         _countdownSeconds = 60;
         CodeCountdown.Text = $"{_countdownSeconds} 秒后可重新发送";
         SendCodeButton.IsEnabled = false;
-        SendCodeButton.Content = "发送中...";
+        SendCodeButton.Content = "📨 发送验证码";
 
         _countdownTimer?.Stop();
-        _countdownTimer?.Dispose();
-        _countdownTimer = new System.Timers.Timer(1000);
-        _countdownTimer.Elapsed += (s, args) =>
+        _countdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _countdownTimer.Tick += (_, _) =>
         {
-            Dispatcher.Invoke(() =>
+            _countdownSeconds--;
+            if (_countdownSeconds > 0)
             {
-                _countdownSeconds--;
-                if (_countdownSeconds > 0)
-                {
-                    CodeCountdown.Text = $"{_countdownSeconds} 秒后可重新发送";
-                }
-                else
-                {
-                    CodeCountdown.Text = "";
-                    SendCodeButton.IsEnabled = true;
-                    SendCodeButton.Content = "📨 发送验证码";
-                    _countdownTimer?.Stop();
-                }
-            });
+                CodeCountdown.Text = $"{_countdownSeconds} 秒后可重新发送";
+            }
+            else
+            {
+                CodeCountdown.Text = "";
+                SendCodeButton.IsEnabled = true;
+                _countdownTimer?.Stop();
+            }
         };
         _countdownTimer.Start();
     }
@@ -129,9 +134,7 @@ public partial class LoginWindow : Window
     // ======== 登录 ========
     private async void OnLoginClick(object sender, RoutedEventArgs e)
     {
-        var regionItem = RegionCombo.SelectedItem as System.Windows.Controls.ComboBoxItem;
-        var region = regionItem?.Content?.ToString()?.Replace("System.Windows.Controls.ComboBoxItem: ", "") ?? "全球 (Global)";
-        _currentRegion = region;
+        var region = SelectedRegion();
 
         if (PasswordModeRadio.IsChecked == true)
             await LoginWithPasswordAsync(region);
@@ -144,11 +147,8 @@ public partial class LoginWindow : Window
         var email = PwdEmailTextBox.Text.Trim();
         var password = PasswordBox.Password;
 
-        _currentEmail = email;
-        _currentPassword = password;
-
         DebugService.Log("LOGIN", $"========== 密码登录 ==========");
-        DebugService.Log("LOGIN", $"账号: {email}, 区域: {region}");
+        DebugService.Log("LOGIN", $"账号: {DebugService.Mask(email)}, 区域: {region}");
 
         if (string.IsNullOrEmpty(email) || string.IsNullOrEmpty(password))
         {
@@ -168,7 +168,7 @@ public partial class LoginWindow : Window
             if (result.LoginType == "verifyCode")
             {
                 DebugService.Log("LOGIN", "需要验证码，打开验证码输入窗口");
-                await AskForCodeAsync(email);
+                AskForCode(email);
             }
             else if (!string.IsNullOrEmpty(result.AccessToken))
             {
@@ -198,10 +198,8 @@ public partial class LoginWindow : Window
         var email = CodeEmailTextBox.Text.Trim();
         var code = CodeTextBox.Text.Trim();
 
-        _currentEmail = email;
-
         DebugService.Log("LOGIN", $"========== 验证码登录 ==========");
-        DebugService.Log("LOGIN", $"账号: {email}, 区域: {region}");
+        DebugService.Log("LOGIN", $"账号: {DebugService.Mask(email)}, 区域: {region}");
 
         if (string.IsNullOrEmpty(email))
         {
@@ -247,7 +245,7 @@ public partial class LoginWindow : Window
     }
 
     // ======== 验证码弹窗（密码模式下需要验证码时使用） ========
-    private async Task AskForCodeAsync(string email)
+    private void AskForCode(string email)
     {
         DebugService.Log("LOGIN", "准备打开验证码输入窗口...");
 
@@ -256,7 +254,8 @@ public partial class LoginWindow : Window
             Title = "输入验证码",
             Width = 400,
             Height = 280,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
             ResizeMode = ResizeMode.NoResize,
             Background = System.Windows.Media.Brushes.White,
             FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei, Segoe UI, Arial")
@@ -366,29 +365,25 @@ public partial class LoginWindow : Window
         };
 
         bool verificationCompleted = false;
-        System.Timers.Timer? countdownTimer = null;
+        var countdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         int countdownSeconds = 30;
 
-        // 开始倒计时
+        // 开始倒计时（UI 线程触发，无需跨线程 Invoke）
         countdownText.Text = $"{countdownSeconds} 秒后可重新发送";
         resendBtn.IsEnabled = false;
-        countdownTimer = new System.Timers.Timer(1000);
-        countdownTimer.Elapsed += (s, e) =>
+        countdownTimer.Tick += (_, _) =>
         {
-            Dispatcher.Invoke(() =>
+            countdownSeconds--;
+            if (countdownSeconds > 0)
             {
-                countdownSeconds--;
-                if (countdownSeconds > 0)
-                {
-                    countdownText.Text = $"{countdownSeconds} 秒后可重新发送";
-                }
-                else
-                {
-                    countdownText.Text = "";
-                    resendBtn.IsEnabled = true;
-                    countdownTimer?.Stop();
-                }
-            });
+                countdownText.Text = $"{countdownSeconds} 秒后可重新发送";
+            }
+            else
+            {
+                countdownText.Text = "";
+                resendBtn.IsEnabled = true;
+                countdownTimer.Stop();
+            }
         };
         countdownTimer.Start();
 
@@ -407,7 +402,7 @@ public partial class LoginWindow : Window
                 return;
             }
 
-            DebugService.Log("LOGIN", $"输入验证码: {code}");
+            DebugService.Log("LOGIN", "用户已输入验证码");
             confirmBtn.IsEnabled = false;
             confirmBtn.Content = "验证中...";
             codeStatus.Text = "";
@@ -501,8 +496,7 @@ public partial class LoginWindow : Window
 
         DebugService.Log("LOGIN", "显示验证码窗口 (ShowDialog)...");
         codeWindow.ShowDialog();
-        countdownTimer?.Stop();
-        countdownTimer?.Dispose();
+        countdownTimer.Stop();
         DebugService.Log("LOGIN", $"验证码窗口已关闭，验证结果: {(verificationCompleted ? "成功" : "取消/失败")}");
     }
 

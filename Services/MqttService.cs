@@ -1,3 +1,4 @@
+using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -36,9 +37,9 @@ public class MqttService : IDisposable
     {
         DebugService.Log("MQTT", $"========== 连接云端 MQTT ==========");
         DebugService.Log("MQTT", $"MQTT 服务器: {mqttHost}:8883");
-        DebugService.Log("MQTT", $"设备 ID: {deviceId}");
-        DebugService.Log("MQTT", $"UID: {uid}");
-        DebugService.Log("MQTT", $"Token: {token?.Substring(0, Math.Min(20, token?.Length ?? 0))}...");
+        DebugService.Log("MQTT", $"设备 ID: {DebugService.Mask(deviceId)}");
+        DebugService.Log("MQTT", $"UID: {DebugService.Mask(uid)}");
+        DebugService.Log("MQTT", $"Token: {(string.IsNullOrEmpty(token) ? "未设置" : "已设置")}");
 
         await DisconnectAsync();
         _deviceId = deviceId;
@@ -47,13 +48,12 @@ public class MqttService : IDisposable
         _everConnected = false;
         _consecutiveFailures = 0;
 
+        // 云端服务器使用公网证书，按系统证书链严格校验，不再放行任何错误
         var tlsOptions = new MqttClientTlsOptions
         {
             UseTls = true,
             SslProtocol = SslProtocols.Tls12,
-            CertificateValidationHandler = _ => true,
-            IgnoreCertificateChainErrors = true,
-            IgnoreCertificateRevocationErrors = true
+            CertificateValidationHandler = ctx => ctx.SslPolicyErrors == SslPolicyErrors.None
         };
 
         var clientOptions = new MqttClientOptionsBuilder()
@@ -80,8 +80,8 @@ public class MqttService : IDisposable
     {
         DebugService.Log("MQTT", $"========== 连接局域网 MQTT ==========");
         DebugService.Log("MQTT", $"IP: {ip}:8883");
-        DebugService.Log("MQTT", $"访问码: {accessCode?.Substring(0, Math.Min(4, accessCode?.Length ?? 0))}****");
-        DebugService.Log("MQTT", $"设备ID: {deviceId ?? "(未填写，将自动发现)"}");
+        DebugService.Log("MQTT", $"访问码: {(string.IsNullOrEmpty(accessCode) ? "未设置" : "已设置")}");
+        DebugService.Log("MQTT", $"设备ID: {(string.IsNullOrEmpty(deviceId) ? "(未填写，将自动发现)" : DebugService.Mask(deviceId))}");
 
         await DisconnectAsync();
         _deviceId = deviceId;
@@ -90,12 +90,13 @@ public class MqttService : IDisposable
         _everConnected = false;
         _consecutiveFailures = 0;
 
+        // 打印机是自签名证书：只接受首次固定、之后指纹一致的证书，
+        // 比无条件 _ => true 安全，同时不会因证书链不受信任而连不上本地设备
         var tlsOptions = new MqttClientTlsOptions
         {
             UseTls = true,
             SslProtocol = SslProtocols.Tls12,
-            CertificateValidationHandler = _ => true,
-            IgnoreCertificateChainErrors = true,
+            CertificateValidationHandler = ctx => TlsPinningService.Validate(ip, 8883, ctx.Certificate),
             IgnoreCertificateRevocationErrors = true
         };
 
@@ -188,18 +189,25 @@ public class MqttService : IDisposable
         return Task.CompletedTask;
     }
 
-    private Task OnLocalMessageReceivedAsync(MqttApplicationMessageReceivedEventArgs arg)
+    private async Task OnLocalMessageReceivedAsync(MqttApplicationMessageReceivedEventArgs arg)
     {
         var topic = arg.ApplicationMessage.Topic;
         var parts = topic.Split('/');
         if (parts.Length >= 2 && string.IsNullOrEmpty(_deviceId))
         {
             _deviceId = parts[1];
-            DebugService.Log("MQTT", $"自动发现设备 ID: {_deviceId}");
-            _ = _client?.SubscribeAsync($"device/{_deviceId}/report");
+            DebugService.Log("MQTT", $"自动发现设备 ID: {DebugService.Mask(_deviceId)}");
+            try
+            {
+                if (_client != null)
+                    await _client.SubscribeAsync($"device/{_deviceId}/report");
+            }
+            catch (Exception ex)
+            {
+                DebugService.LogError("MQTT", $"订阅设备主题失败: {ex.Message}");
+            }
         }
         ProcessMessage(arg.ApplicationMessage);
-        return Task.CompletedTask;
     }
 
     private void ProcessMessage(MqttApplicationMessage message)
@@ -311,10 +319,25 @@ public class MqttService : IDisposable
         _pushallTimer?.Dispose();
     }
 
-    // 保留同步 Dispose 供旧代码调用，但内部调用 DisposeAsync 并同步等待
+    // 保留同步 Dispose 供旧代码调用。放到线程池执行异步断开，避免捕获 UI 的
+    // SynchronizationContext 造成同步等待死锁；带超时保护，不再 fire-and-forget。
     public void Dispose()
     {
-        _ = DisconnectAsync();
         _pushallTimer?.Dispose();
+        _pushallTimer = null;
+        try
+        {
+            var task = Task.Run(async () => await DisconnectAsync().ConfigureAwait(false));
+            if (!task.Wait(TimeSpan.FromSeconds(3)))
+            {
+                DebugService.LogWarning("MQTT", "断开超时，放弃等待");
+                // 观察后续异常，避免未观察的任务异常
+                _ = task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            }
+        }
+        catch (Exception ex)
+        {
+            DebugService.LogError("MQTT", $"释放 MQTT 资源失败: {ex.Message}");
+        }
     }
 }
