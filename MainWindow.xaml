@@ -137,14 +137,14 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <TextBlock Grid.Column="0" Text="🖨️ 拓竹打印机监控" FontSize="18" FontWeight="Bold" 
+                <TextBlock Grid.Column="0" Text="拓竹打印机监控" FontSize="18" FontWeight="Bold" 
                            Foreground="White" VerticalAlignment="Center"/>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="30,0,0,0" VerticalAlignment="Center">
-                    <RadioButton Content="☁️ 云端" IsChecked="{Binding IsCloudMode, Mode=OneWay}" 
+                    <RadioButton Content="云端" IsChecked="{Binding IsCloudMode, Mode=OneWay}" 
                                  Command="{Binding SwitchModeCommand}" CommandParameter="云端"
                                  Style="{StaticResource NavButton}"/>
-                    <RadioButton Content="🏠 局域网" IsChecked="{Binding IsLanMode, Mode=OneWay}" 
+                    <RadioButton Content="局域网" IsChecked="{Binding IsLanMode, Mode=OneWay}" 
                                  Command="{Binding SwitchModeCommand}" CommandParameter="局域网"
                                  Style="{StaticResource NavButton}"/>
                 </StackPanel>
@@ -171,9 +171,9 @@
                 <TextBox Text="{Binding LanDeviceId, UpdateSourceTrigger=PropertyChanged}" 
                          Width="120" VerticalAlignment="Center" FontSize="13" Padding="4,2"
                          ToolTip="打印机序列号，如 01K00X1C12345678（可留空自动发现）"/>
-                <Button Content="🔗 连接" Command="{Binding ConnectLanCommand}" 
+                <Button Content="连接" Command="{Binding ConnectLanCommand}" 
                         Style="{StaticResource ActionButton}" Margin="10,0,0,0"/>
-                <Button Content="⏹ 断开" Command="{Binding DisconnectLanCommand}" 
+                <Button Content="断开" Command="{Binding DisconnectLanCommand}" 
                         Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"/>
                 <TextBlock Text="{Binding LanStatus}" VerticalAlignment="Center" Margin="10,0,0,0"
                            Foreground="#4caf50" FontSize="12"/>
@@ -211,9 +211,9 @@
                         </Grid.RowDefinitions>
                         <Border Style="{StaticResource SectionHeader}">
                             <Grid>
-                                <TextBlock Text="📋 设备列表" FontWeight="Bold" FontSize="14" 
+                                <TextBlock Text="设备列表" FontWeight="Bold" FontSize="14" 
                                            Foreground="#283593"/>
-                                <Button Content="🔄 刷新" Command="{Binding RefreshDevicesCommand}" 
+                                <Button Content="刷新" Command="{Binding RefreshDevicesCommand}" 
                                         HorizontalAlignment="Right" Padding="8,2"
                                         Visibility="{Binding IsCloudMode, Converter={StaticResource BoolToVis}}"
                                         Style="{StaticResource ActionButton}" FontSize="12"/>
@@ -260,7 +260,7 @@
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="12">
                             <Border Background="#e8eaf6" CornerRadius="8,8,0,0" Padding="10,6" Margin="-12,-12,-12,10">
-                                <TextBlock Text="📊 实时状态" FontWeight="Bold" FontSize="14" 
+                                <TextBlock Text="实时状态" FontWeight="Bold" FontSize="14" 
                                            Foreground="#283593"/>
                             </Border>
 
@@ -315,7 +315,7 @@
                             <!-- 温度 -->
                             <Border Margin="0,0,0,10" Padding="12" Background="#fff3e0" CornerRadius="6">
                                 <StackPanel>
-                                    <TextBlock Text="🌡️ 温度" FontWeight="Bold" Margin="0,0,0,8" 
+                                    <TextBlock Text="温度" FontWeight="Bold" Margin="0,0,0,8" 
                                                Foreground="#e65100" FontSize="13"/>
                                     <StackPanel Orientation="Horizontal">
                                         <StackPanel Orientation="Horizontal">
@@ -338,7 +338,7 @@
                             <!-- 风扇 -->
                             <Border Margin="0,0,0,10" Padding="12" Background="#e8f5e9" CornerRadius="6">
                                 <StackPanel>
-                                    <TextBlock Text="🌀 风扇速度" FontWeight="Bold" Margin="0,0,0,8" 
+                                    <TextBlock Text="风扇速度" FontWeight="Bold" Margin="0,0,0,8" 
                                                Foreground="#2e7d32" FontSize="13"/>
                                     <StackPanel Orientation="Horizontal">
                                         <StackPanel Orientation="Horizontal">
@@ -366,7 +366,7 @@
                             <!-- AMS -->
                             <Border Margin="0,0,0,10" Padding="12" Background="#e8eaf6" CornerRadius="6">
                                 <StackPanel>
-                                    <TextBlock Text="🎨 AMS 信息" FontWeight="Bold" Margin="0,0,0,8" 
+                                    <TextBlock Text="AMS 信息" FontWeight="Bold" Margin="0,0,0,8" 
                                                Foreground="#283593" FontSize="13"/>
                                     <TextBlock Text="{Binding AmsInfo}" FontFamily="Consolas" FontSize="12" 
                                                TextWrapping="Wrap" LineHeight="20"/>
@@ -376,7 +376,7 @@
                             <!-- 其他信息 -->
                             <Border Padding="12" Background="#f3e5f5" CornerRadius="6">
                                 <StackPanel>
-                                    <TextBlock Text="⚙️ 其他信息" FontWeight="Bold" Margin="0,0,0,8" 
+                                    <TextBlock Text="其他信息" FontWeight="Bold" Margin="0,0,0,8" 
                                                Foreground="#6a1b9a" FontSize="13"/>
                                     <StackPanel Orientation="Horizontal">
                                         <StackPanel Orientation="Horizontal">
@@ -407,9 +407,10 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <Border Background="#e8eaf6" CornerRadius="8,8,0,0" Padding="10,8">
-                        <TextBlock Text="📹 视频监控" FontWeight="Bold" FontSize="14" 
+                        <TextBlock Text="视频监控" FontWeight="Bold" FontSize="14" 
                                    Foreground="#283593"/>
                     </Border>
                     <Border Grid.Row="1" Background="#1a1a1a" Margin="8">
@@ -421,9 +422,31 @@
                                        Visibility="{Binding VideoFrame, Converter={StaticResource NullToVis}, ConverterParameter=invert}"/>
                         </Grid>
                     </Border>
-                    <Button Grid.Row="2" Content="🪟 弹出画面" Command="{Binding ShowVideoPopupCommand}" 
-                            Margin="8,0,8,8" Padding="10,6" Style="{StaticResource ActionButton}"
+                    <Button Grid.Row="2" Content="弹出画面" Command="{Binding ShowVideoPopupCommand}"
+                            Margin="8,0,8,4" Padding="10,6" Style="{StaticResource ActionButton}"
                             IsEnabled="{Binding VideoFrame, Converter={StaticResource NullToBool}}"/>
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="8,2,8,8"
+                                IsEnabled="{Binding IsPrinterOnline}">
+                        <TextBlock Text="腔内灯" VerticalAlignment="Center" Margin="0,0,8,0"
+                                   FontSize="13" Foreground="#555"/>
+                        <Button Content="开" Command="{Binding SetChamberLightCommand}" CommandParameter="on"
+                                Style="{StaticResource SecondaryButton}" Padding="12,5" Margin="0,0,5,0"/>
+                        <Button Content="关" Command="{Binding SetChamberLightCommand}" CommandParameter="off"
+                                Style="{StaticResource SecondaryButton}" Padding="12,5" Margin="0,0,5,0"/>
+                        <Button Content="闪烁" Command="{Binding SetChamberLightCommand}" CommandParameter="flashing"
+                                Style="{StaticResource SecondaryButton}" Padding="12,5" Margin="0,0,8,0"/>
+                        <Border VerticalAlignment="Center" Margin="8,0,0,0"
+                                CornerRadius="3" Padding="6,3"
+                                Background="{Binding ChamberLightBrush}">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Width="8" Height="8" Margin="0,0,5,0"
+                                         VerticalAlignment="Center"
+                                         Fill="{Binding ChamberLightDotBrush}"/>
+                                <TextBlock Text="{Binding ChamberLight}" FontSize="12" Foreground="#333"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
                 </Grid>
             </Border>
         </Grid>
@@ -431,18 +454,18 @@
         <!-- 底部控制栏 -->
         <Border Grid.Row="4" Background="#fafafa" BorderBrush="#e0e0e0" BorderThickness="0,1,0,0" Padding="15,8">
             <StackPanel Orientation="Horizontal">
-                <ToggleButton Content="🐛 调试模式 (JSON)" IsChecked="{Binding DebugMode}"
+                <ToggleButton Content="调试模式 (JSON)" IsChecked="{Binding DebugMode}"
                               Margin="0,0,15,0" Padding="8,4" FontSize="13"
                               Background="Transparent" BorderBrush="#bdbdbd" BorderThickness="1"/>
-                <Button Content="🔄 请求全量状态" Command="{Binding SendPushallCommand}" 
+                <Button Content="请求全量状态" Command="{Binding SendPushallCommand}" 
                         Style="{StaticResource ActionButton}" IsEnabled="{Binding IsPrinterOnline}"
                         Margin="0,0,10,0"/>
-                <Button Content="☁️ 登录云端" Command="{Binding LoginCloudCommand}" 
+                <Button Content="登录云端" Command="{Binding LoginCloudCommand}" 
                         Style="{StaticResource ActionButton}"
                         Visibility="{Binding IsCloudMode, Converter={StaticResource BoolToVis}}"
                         IsEnabled="{Binding IsLoggedIn, Converter={StaticResource InverseBool}}"
                         Margin="0,0,10,0"/>
-                <Button Content="🚪 退出登录" Command="{Binding LogoutCommand}" 
+                <Button Content="退出登录" Command="{Binding LogoutCommand}" 
                         Style="{StaticResource SecondaryButton}"
                         Visibility="{Binding IsCloudMode, Converter={StaticResource BoolToVis}}"
                         IsEnabled="{Binding IsLoggedIn}"/>

@@ -37,7 +37,7 @@ public class OnlineStatusConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
-        return value is bool b && b ? "🟢 在线" : "🔴 离线";
+        return value is bool b && b ? "在线" : "离线";
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)

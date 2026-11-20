@@ -39,6 +39,9 @@ public class AppPrefs
 {
     [JsonPropertyName("mode")]
     public string Mode { get; set; } = "云端";
+
+    [JsonPropertyName("last_device_id")]
+    public string LastDeviceId { get; set; } = string.Empty;
 }
 
 public class LoginResponse

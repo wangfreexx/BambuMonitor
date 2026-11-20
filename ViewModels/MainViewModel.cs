@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using BambuMonitor.Models;
@@ -121,6 +122,45 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _speedLevel = "N/A";
     [ObservableProperty] private string _sdCard = "N/A";
     [ObservableProperty] private string _amsInfo = "无 AMS";
+    [ObservableProperty] private string _chamberLight = "—";
+    [ObservableProperty] private Brush _chamberLightBrush = CreateLightBrush(236, 239, 241);
+    [ObservableProperty] private Brush _chamberLightDotBrush = CreateLightBrush(158, 158, 158);
+
+    private static Brush CreateLightBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
+    /// <summary>
+    /// 状态文字与配色统一在这里设置。圆点由界面上的 Ellipse 绘制，
+    /// 不再用 emoji 字符，避免字体不支持时显示成方框。
+    /// </summary>
+    private void UpdateChamberLight(string text)
+    {
+        ChamberLight = text;
+        if (text.Contains("已开"))
+        {
+            ChamberLightBrush = CreateLightBrush(200, 230, 201);
+            ChamberLightDotBrush = CreateLightBrush(67, 160, 71);
+        }
+        else if (text.Contains("闪烁"))
+        {
+            ChamberLightBrush = CreateLightBrush(255, 224, 178);
+            ChamberLightDotBrush = CreateLightBrush(251, 140, 0);
+        }
+        else if (text.Contains("失败"))
+        {
+            ChamberLightBrush = CreateLightBrush(255, 205, 210);
+            ChamberLightDotBrush = CreateLightBrush(229, 57, 53);
+        }
+        else
+        {
+            ChamberLightBrush = CreateLightBrush(236, 239, 241);
+            ChamberLightDotBrush = CreateLightBrush(158, 158, 158);
+        }
+    }
 
     public bool IsCloudMode => CurrentMode == "云端";
     public bool IsLanMode => CurrentMode == "局域网";
@@ -144,13 +184,23 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         OnCurrentModeChanged(CurrentMode);
+
+        // 启动时自动恢复上次连接：局域网模式已有 IP 和访问码就直接连接，
+        // 云端模式由 TryLoadCloudAsync 自动登录并选中上次设备（见 RefreshDevicesAsync）
+        if (IsLanMode && !string.IsNullOrWhiteSpace(LanIp) && !string.IsNullOrWhiteSpace(LanAccessCode))
+        {
+            DebugService.Log("MAIN", "启动时自动连接上次局域网设备");
+            _ = ConnectLanAsync();
+        }
     }
 
     partial void OnCurrentModeChanged(string value)
     {
         DebugService.Log("MAIN", $"模式切换为: {value}");
-        // 记住当前选择的模式，下次启动默认打开
-        ConfigService.SavePrefs(new AppPrefs { Mode = value });
+        // 记住当前选择的模式，下次启动默认打开；保留上次设备记录
+        var prefs = ConfigService.LoadPrefs() ?? new AppPrefs();
+        prefs.Mode = value;
+        ConfigService.SavePrefs(prefs);
         if (value == "局域网")
         {
             _ = DisconnectCloudAsync();
@@ -175,6 +225,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (value == null) return;
         DebugService.Log("MAIN", $"选择设备: {value.Name} ({DebugService.Mask(value.DeviceId)})");
         IsPrinterOnline = value.Online;
+        if (IsCloudMode && !string.IsNullOrEmpty(value.DeviceId))
+        {
+            // 记住上次选择的云端设备，下次启动自动恢复连接
+            var prefs = ConfigService.LoadPrefs() ?? new AppPrefs();
+            prefs.LastDeviceId = value.DeviceId;
+            ConfigService.SavePrefs(prefs);
+        }
         _ = LoadDeviceImageAsync(value.DisplayModel);
         ResetStatus();
         _ = DisconnectMqttAsync();
@@ -205,7 +262,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         ConfigService.SaveLanConfig(new LanConfig { Ip = LanIp, AccessCode = LanAccessCode, DeviceId = LanDeviceId });
-        LanStatus = "🔄 正在连接...";
+        LanStatus = "正在连接...";
         StopVideo();
         await DisconnectMqttAsync();
 
@@ -225,7 +282,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // 断开时清掉该设备的证书指纹：打印机换过自签名证书后重连可重新记录
         TlsPinningService.ClearPin(LanIp);
         LanStatus = "已断开";
-        LanDeviceInfo = "🏠 局域网 — 未连接";
+        LanDeviceInfo = "局域网 — 未连接";
         IsPrinterOnline = false;
     }
 
@@ -236,21 +293,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
             DebugService.Log("MAIN", $"局域网 MQTT 状态: {e.Success}, {e.Message}");
             if (e.Success)
             {
-                LanStatus = "✅ 已连接";
+                LanStatus = "已连接";
                 var devId = string.IsNullOrEmpty(_mqttService.DeviceId)
                     ? LanDeviceId
                     : _mqttService.DeviceId!;
                 LanDeviceInfo = string.IsNullOrEmpty(devId)
-                    ? $"🏠 局域网设备 — {LanIp}\n   🟢 在线"
-                    : $"🏠 局域网设备 — {LanIp} (SN: {devId})\n   🟢 在线";
+                    ? $"局域网设备 — {LanIp}\n   在线"
+                    : $"局域网设备 — {LanIp} (SN: {devId})\n   在线";
                 MqttStatus = $"● MQTT: {e.Message}";
                 IsPrinterOnline = true;
                 _ = StartVideoAsync();
             }
             else
             {
-                LanStatus = $"❌ {e.Message}";
-                LanDeviceInfo = "🏠 局域网 — 连接失败";
+                LanStatus = $"{e.Message}";
+                LanDeviceInfo = "局域网 — 连接失败";
                 MqttStatus = $"● MQTT: {e.Message}";
                 IsPrinterOnline = false;
             }
@@ -276,7 +333,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _apiService.Token = loginWindow.ApiService.Token;
             _apiService.Uid = loginWindow.ApiService.Uid;
             IsLoggedIn = true;
-            CloudUserInfo = $"👤 {loginWindow.UserName}  |  {_apiService.Region}";
+            CloudUserInfo = $"{loginWindow.UserName}  |  {_apiService.Region}";
             ConfigService.SaveToken(new AppConfig { Region = _apiService.Region, Token = _apiService.Token ?? string.Empty });
             await RefreshDevicesAsync();
         }
@@ -320,7 +377,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                 DebugService.LogSuccess("MAIN", $"设备列表刷新成功，共 {Devices.Count} 台");
                 if (Devices.Count > 0)
-                    SelectedDevice = Devices[0];
+                {
+                    // 优先恢复上次选中的设备，而不是固定选择第一台
+                    var lastId = ConfigService.LoadPrefs()?.LastDeviceId;
+                    SelectedDevice = Devices.FirstOrDefault(d => d.DeviceId == lastId) ?? Devices[0];
+                }
             }
             else
             {
@@ -351,6 +412,32 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Application.Current.Dispatcher.Invoke(() =>
                 MqttStatus = _mqttService.IsConnected ? "● MQTT: 已连接" : "● MQTT: 已断开");
         });
+    }
+
+    [RelayCommand]
+    private async Task SetChamberLightAsync(string mode)
+    {
+        DebugService.Log("MAIN", $"用户控制腔内灯: {mode}");
+        if (!IsLanMode || !_mqttService.IsConnected)
+        {
+            UpdateChamberLight("未连接");
+            return;
+        }
+
+        var ok = await _mqttService.SetChamberLightAsync(mode);
+        if (!ok)
+        {
+            UpdateChamberLight("发送失败");
+            return;
+        }
+
+        // 立即在开关旁显示结果，不等设备回包（部分固件不上报灯状态）
+        switch (mode)
+        {
+            case "on": UpdateChamberLight("已开"); break;
+            case "off": UpdateChamberLight("已关"); break;
+            default: UpdateChamberLight("闪烁中"); break;
+        }
     }
 
     [RelayCommand]
@@ -511,6 +598,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         if (IsValidString(print.WifiSignal))
             WifiSignal = $"{print.WifiSignal}";
+
+        // 腔内灯状态（较新固件会上报 lights_report）
+        var light = print.LightsReport?.FirstOrDefault(l =>
+            string.Equals(l.Node, "chamber_light", StringComparison.OrdinalIgnoreCase));
+        if (light != null && IsValidString(light.Mode))
+        {
+            switch (light.Mode.ToLowerInvariant())
+            {
+                case "on": UpdateChamberLight("已开"); break;
+                case "off": UpdateChamberLight("已关"); break;
+                default: UpdateChamberLight("闪烁中"); break;
+            }
+        }
 
         var speedRaw = print.SpeedLvl ?? print.SpdLvl;
         if (speedRaw.HasValue)
@@ -737,7 +837,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             var profile = await _apiService.GetProfileAsync();
             _apiService.Uid = profile.Uid;
             IsLoggedIn = true;
-            CloudUserInfo = $"👤 {profile.Name}  |  {saved.Region}";
+            CloudUserInfo = $"{profile.Name}  |  {saved.Region}";
             DebugService.LogSuccess("MAIN", $"自动登录成功: {profile.Name}");
             await RefreshDevicesAsync();
         }
@@ -781,6 +881,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         HeatbreakFan = WifiSignal = SpeedLevel = SdCard = "N/A";
         ProgressPercent = 0;
         AmsInfo = "无 AMS";
+        UpdateChamberLight("—");
         RawJson = "{}";
         _lastNozzleTarget = 0;
         _lastBedTarget = 0;

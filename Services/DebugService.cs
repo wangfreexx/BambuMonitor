@@ -71,7 +71,7 @@ public static class DebugService
 #if DEBUG
         var oldColor = Console.ForegroundColor;
         Console.ForegroundColor = ConsoleColor.Red;
-        Log($"[{tag}] ❌ {message}");
+        Log($"[{tag}] 错误: {message}");
         Console.ForegroundColor = oldColor;
 #endif
     }
@@ -85,7 +85,7 @@ public static class DebugService
 #if DEBUG
         var oldColor = Console.ForegroundColor;
         Console.ForegroundColor = ConsoleColor.Green;
-        Log($"[{tag}] ✅ {message}");
+        Log($"[{tag}] 成功: {message}");
         Console.ForegroundColor = oldColor;
 #endif
     }
@@ -99,7 +99,7 @@ public static class DebugService
 #if DEBUG
         var oldColor = Console.ForegroundColor;
         Console.ForegroundColor = ConsoleColor.Yellow;
-        Log($"[{tag}] ⚠️ {message}");
+        Log($"[{tag}] 警告: {message}");
         Console.ForegroundColor = oldColor;
 #endif
     }

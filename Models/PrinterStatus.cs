@@ -75,6 +75,9 @@ public class PrintData
 
     [JsonPropertyName("ams")]
     public AmsData? Ams { get; set; }
+
+    [JsonPropertyName("lights_report")]
+    public List<LightReport>? LightsReport { get; set; }
 }
 
 public class AmsData
@@ -108,4 +111,13 @@ public class AmsTray
 
     [JsonPropertyName("tray_color")]
     public string? TrayColor { get; set; }
+}
+
+public class LightReport
+{
+    [JsonPropertyName("node")]
+    public string? Node { get; set; }
+
+    [JsonPropertyName("mode")]
+    public string? Mode { get; set; }
 }

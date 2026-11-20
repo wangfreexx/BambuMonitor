@@ -96,7 +96,7 @@
             <RowDefinition Height="*"/>     <!-- 9: 填充 -->
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0" Text="🔑 登录拓竹云端" FontSize="20" FontWeight="Bold" 
+        <TextBlock Grid.Row="0" Text="登录拓竹云端" FontSize="20" FontWeight="Bold" 
                    Foreground="#3f51b5" Margin="0,0,0,15"/>
 
         <TextBlock Grid.Row="1" Text="区域" FontSize="13" Margin="0,0,0,4" Foreground="#666"/>
@@ -108,10 +108,10 @@
 
         <!-- 登录方式切换 -->
         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,8">
-            <RadioButton x:Name="PasswordModeRadio" Content="🔐 账号密码登录" 
+            <RadioButton x:Name="PasswordModeRadio" Content="账号密码登录" 
                          IsChecked="True"
                          Style="{StaticResource TabButton}"/>
-            <RadioButton x:Name="CodeModeRadio" Content="📱 验证码登录" 
+            <RadioButton x:Name="CodeModeRadio" Content="验证码登录" 
                          Style="{StaticResource TabButton}"/>
         </StackPanel>
 
@@ -133,7 +133,7 @@
                      FontSize="13" Padding="6,4"/>
 
             <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                <Button x:Name="SendCodeButton" Content="📨 发送验证码" 
+                <Button x:Name="SendCodeButton" Content="发送验证码" 
                         Click="OnSendCodeClick"
                         Style="{StaticResource ActionButton}" Width="130" FontSize="12"/>
                 <TextBlock x:Name="CodeCountdown" Text="" VerticalAlignment="Center" 

@@ -84,7 +84,7 @@ public partial class LoginWindow : Window
             if (result == 1)
             {
                 StatusText.Foreground = System.Windows.Media.Brushes.Green;
-                StatusText.Text = "✅ 验证码已发送";
+                StatusText.Text = "验证码已发送";
                 StartCodeCountdown();
             }
             else
@@ -92,7 +92,7 @@ public partial class LoginWindow : Window
                 StatusText.Foreground = System.Windows.Media.Brushes.Red;
                 StatusText.Text = "发送失败，请重试";
                 SendCodeButton.IsEnabled = true;
-                SendCodeButton.Content = "📨 发送验证码";
+                SendCodeButton.Content = "发送验证码";
             }
         }
         catch (Exception ex)
@@ -101,7 +101,7 @@ public partial class LoginWindow : Window
             StatusText.Text = $"发送失败: {ex.Message}";
             DebugService.LogError("LOGIN", $"发送验证码异常: {ex.Message}");
             SendCodeButton.IsEnabled = true;
-            SendCodeButton.Content = "📨 发送验证码";
+            SendCodeButton.Content = "发送验证码";
         }
     }
 
@@ -110,7 +110,7 @@ public partial class LoginWindow : Window
         _countdownSeconds = 60;
         CodeCountdown.Text = $"{_countdownSeconds} 秒后可重新发送";
         SendCodeButton.IsEnabled = false;
-        SendCodeButton.Content = "📨 发送验证码";
+        SendCodeButton.Content = "发送验证码";
 
         _countdownTimer?.Stop();
         _countdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };

@@ -17,6 +17,7 @@ public class MqttService : IDisposable
     private ManagedMqttClientOptions? _options;
     private string? _deviceId;
     private int _pushallSequence;
+    private int _ledSequence;
     private Timer? _pushallTimer;
     private readonly SemaphoreSlim _disconnectLock = new SemaphoreSlim(1,1);
 
@@ -278,6 +279,52 @@ public class MqttService : IDisposable
             .WithPayload(json)
             .Build();
 
+        await _client.EnqueueAsync(message);
+        return true;
+    }
+
+    /// <summary>
+    /// 控制打印机腔内灯光：on / off / flashing（闪烁时使用下面的时间参数）。
+    /// 走局域网 request 主题的 ledctrl 命令，与官方客户端一致。
+    /// </summary>
+    public async Task<bool> SetChamberLightAsync(string mode)
+    {
+        if (mode is not ("on" or "off" or "flashing"))
+        {
+            DebugService.LogWarning("MQTT", $"不支持的灯光模式: {mode}");
+            return false;
+        }
+
+        if (_client == null || string.IsNullOrEmpty(_deviceId))
+        {
+            DebugService.LogWarning("MQTT", "无法控制灯光：客户端未连接或设备ID为空");
+            return false;
+        }
+
+        _ledSequence++;
+        var payload = new
+        {
+            system = new
+            {
+                sequence_id = _ledSequence.ToString(),
+                command = "ledctrl",
+                led_node = "chamber_light",
+                led_mode = mode,
+                led_on_time = 500,
+                led_off_time = 500,
+                loop_times = 0,
+                interval_time = 1000
+            }
+        };
+
+        var json = JsonSerializer.Serialize(payload);
+        var topic = $"device/{_deviceId}/request";
+        DebugService.Log("MQTT", $"发送灯光控制 [{mode}] -> {topic}");
+
+        var message = new MqttApplicationMessageBuilder()
+            .WithTopic(topic)
+            .WithPayload(json)
+            .Build();
         await _client.EnqueueAsync(message);
         return true;
     }
